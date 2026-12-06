@@ -45,7 +45,7 @@ jobs:
           git archive --format=tar.gz --prefix="thermalhub-${VERSION}/" -o "dist/thermalhub-${VERSION}.tar.gz" HEAD
           (cd dist && sha256sum -- * > SHA256SUMS)
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
