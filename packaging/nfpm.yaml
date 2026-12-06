@@ -1,0 +1,124 @@
+# nfpm configuration for the .deb, .rpm and Arch packages.
+# Build (from the repository root, after scripts/build-wheelhouse.sh):
+#   VERSION=0.1.0 nfpm package --config packaging/nfpm.yaml --packager deb --target dist/
+name: thermalhub
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: utils
+priority: optional
+maintainer: CodeAIForge <dsofianos@codeaiforge.com>
+vendor: CodeAIForge
+homepage: https://github.com/codeaiforge/thermal-hub
+license: GPL-3.0-or-later
+description: |-
+  Fan, pump and RGB control for Linux with a phone-ready web dashboard.
+  ThermalHub drives AIO coolers through liquidctl (NZXT Kraken, Corsair, Aquacomputer, ...),
+  motherboard and AMD/NVIDIA GPU fans, and OpenRGB lighting, with enforced minimum speeds,
+  curves on any temperature sensor and automatic hand-back to the BIOS when it stops.
+
+depends:
+  - python3
+  - acl
+  - systemd
+
+contents:
+  # application
+  - src: ./src/thermalhub/
+    dst: /opt/thermalhub/lib/thermalhub/
+    type: tree
+  - src: ./packaging/bin/thermalhub
+    dst: /opt/thermalhub/bin/thermalhub
+    file_info: { mode: 0755 }
+  - src: ./packaging/helpers/hwmon-perms.sh
+    dst: /opt/thermalhub/libexec/hwmon-perms.sh
+    file_info: { mode: 0755 }
+  - src: ./packaging/helpers/openrgb-detectors.py
+    dst: /opt/thermalhub/libexec/openrgb-detectors.py
+    file_info: { mode: 0755 }
+  - src: ./install.sh
+    dst: /opt/thermalhub/setup/install.sh
+    file_info: { mode: 0755 }
+  - src: ./uninstall.sh
+    dst: /opt/thermalhub/setup/uninstall.sh
+    file_info: { mode: 0755 }
+  # Python dependencies for offline installation (built by scripts/build-wheelhouse.sh)
+  - src: ./wheelhouse/
+    dst: /opt/thermalhub/wheelhouse/
+    type: tree
+  # commands
+  - src: /opt/thermalhub/bin/thermalhub
+    dst: /usr/bin/thermalhub
+    type: symlink
+  - src: /opt/thermalhub/setup/install.sh
+    dst: /usr/sbin/thermalhub-setup
+    type: symlink
+  # system integration
+  - src: ./packaging/systemd/thermalhub.service
+    dst: /usr/lib/systemd/system/thermalhub.service
+  - src: ./packaging/systemd/thermalhub.sleep
+    dst: /usr/lib/systemd/system-sleep/thermalhub
+    file_info: { mode: 0755 }
+  - src: ./packaging/udev/70-thermalhub.rules
+    dst: /usr/lib/udev/rules.d/70-thermalhub.rules
+  - src: ./packaging/udev/71-thermalhub-hwmon.rules
+    dst: /usr/lib/udev/rules.d/71-thermalhub-hwmon.rules
+  - src: ./packaging/udev/99-thermalhub-acl.rules
+    dst: /usr/lib/udev/rules.d/99-thermalhub-acl.rules
+  # documentation
+  - src: ./README.md
+    dst: /usr/share/doc/thermalhub/README.md
+  - src: ./NOTICE
+    dst: /usr/share/doc/thermalhub/NOTICE
+  - src: ./CHANGELOG.md
+    dst: /usr/share/doc/thermalhub/CHANGELOG.md
+  - src: ./LICENSE
+    dst: /usr/share/licenses/thermalhub/LICENSE
+
+scripts:
+  postinstall: ./packaging/scripts/postinstall.sh
+  preremove: ./packaging/scripts/preremove.sh
+  postremove: ./packaging/scripts/postremove.sh
+
+overrides:
+  deb:
+    depends:
+      - python3 (>= 3.10)
+      - python3-venv
+      - acl
+      - systemd
+      - udev
+    recommends:
+      - lm-sensors
+      - qrencode
+  rpm:
+    depends:
+      - python3 >= 3.10
+      - acl
+      - systemd
+      - systemd-udev
+    recommends:
+      - lm_sensors
+      - qrencode
+  archlinux:
+    depends:
+      - python
+      - acl
+      - systemd
+      - lm_sensors
+    scripts:
+      preremove: ./packaging/scripts/arch-preremove.sh
+
+deb:
+  fields:
+    Bugs: https://github.com/codeaiforge/thermal-hub/issues
+rpm:
+  group: Applications/System
+  summary: Fan, pump and RGB control for Linux with a web dashboard
+archlinux:
+  packager: CodeAIForge <dsofianos@codeaiforge.com>
+  scripts:
+    postupgrade: ./packaging/scripts/postinstall.sh
+    preupgrade: ./packaging/scripts/preupgrade.sh

@@ -1,0 +1,59 @@
+# HTTP API
+
+Base URL `http://<host>:8420`. Every endpoint except `/api/health` requires
+`Authorization: Bearer <token>`. Bodies and responses are JSON. Errors return
+`{"error": "<message>"}` with status 400 (invalid input), 401 (token), 404 (unknown id),
+409 (backend not connected) or 502 (device error).
+
+## Read
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/api/health` | `{"ok": true}` (no token) |
+| GET | `/api/state` | Everything the dashboard shows (below) |
+| GET | `/api/settings` | Editable settings, defaults, metadata and the setup checklist |
+
+`/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
+note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl
+devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `settings`,
+`presets`, `failed` and `rev` (increments whenever settings change).
+
+## Fans and pumps
+
+`POST /api/channel`
+
+```json
+{"id": "lc:nzxt-kraken-2023:pump", "mode": "hardware", "points": [[20, 60], [40, 85], [50, 100]]}
+{"id": "hw:nct6798.nct6798.656:pwm2", "mode": "curve", "source": "cpu", "points": [[40, 25], [85, 100]]}
+{"id": "nv:0:fan0", "mode": "fixed", "duty": 55}
+{"id": "hw:amdgpu.0000:03:00.0:pwm1", "mode": "auto"}
+```
+
+`points` are `[°C, duty %]`, 2–10 of them. Duties below the channel's floor are raised to it and
+curves are made non-decreasing; the stored result is returned.
+
+## Lighting and screen
+
+| Method | Path | Body |
+|---|---|---|
+| POST | `/api/color` | `{"device", "channel": "sync"\|"led1"…, "mode", "colors": ["#rrggbb"], "speed": "slowest"…"fastest", "direction": "forward"\|"backward"}` |
+| POST | `/api/lcd` | `{"device", "action": "brightness"\|"orientation"\|"screen", "value"}` |
+| POST | `/api/openrgb` | `{"device": "<index>:<name>", "mode", "colors": ["#rrggbb"], "speed": 0-100}` |
+
+## Presets
+
+| Method | Path | Body |
+|---|---|---|
+| POST | `/api/presets` | `{"name"}` — save current settings |
+| POST | `/api/presets/apply` | `{"name"}` |
+| DELETE | `/api/presets/<name>` | — |
+
+## Settings and maintenance
+
+| Method | Path | Body |
+|---|---|---|
+| POST | `/api/settings` | Partial object of editable keys (see README → Configuration) |
+| POST | `/api/settings/reset` | `{}` — remove all dashboard overrides |
+| POST | `/api/token/rotate` | `{}` — returns `{"token"}`; the old token stops working |
+| POST | `/api/rescan` | `{}` — re-detect hwmon, NVIDIA, liquidctl and OpenRGB |
+| POST | `/api/reconnect` | `{}` — re-initialise liquidctl devices |

@@ -1,0 +1,40 @@
+name: Hardware support
+description: Report hardware that works, partly works or isn't detected
+labels: [hardware]
+body:
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      placeholder: e.g. Corsair H150i Elite, ASUS TUF B550 (nct6798), RX 7800 XT
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Status
+      options: [Works, Partly works, Not detected]
+    validations:
+      required: true
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Diagnose output
+      description: "`sudo -u thermalhub thermalhub --diagnose`"
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: liquidctl
+    attributes:
+      label: liquidctl list --verbose
+      render: text
+  - type: textarea
+    id: sensors
+    attributes:
+      label: sensors
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes

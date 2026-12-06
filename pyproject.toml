@@ -1,0 +1,58 @@
+[project]
+name = "thermalhub"
+version = "0.1.0"
+description = "Fan, pump and RGB control for Linux with a phone-ready web dashboard"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "CodeAIForge", email = "dsofianos@codeaiforge.com" }]
+requires-python = ">=3.10"
+dependencies = ["liquidctl==1.16.0", "openrgb-python==0.3.8", "nvidia-ml-py==13.615.71"]
+keywords = ["fan-control", "liquidctl", "openrgb", "hwmon", "nzxt", "aio", "linux"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Web Environment",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Hardware",
+  "Topic :: System :: Monitoring",
+]
+
+[project.urls]
+Homepage = "https://github.com/codeaiforge/thermal-hub"
+Issues = "https://github.com/codeaiforge/thermal-hub/issues"
+Changelog = "https://github.com/codeaiforge/thermal-hub/blob/main/CHANGELOG.md"
+
+[project.scripts]
+thermalhub = "thermalhub.__main__:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "pyyaml>=6"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+thermalhub = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests/fakes", "tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP"]
+ignore = ["E501", "E702", "B008", "UP031"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "E401"]

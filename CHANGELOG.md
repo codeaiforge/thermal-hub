@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to ThermalHub are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] — 2026-12-06
+
+First public release.
+
+### Added
+- **Fan and pump control** through one channel model for every backend: liquidctl (AIO coolers
+  and fan/RGB controllers), Linux hwmon (motherboard headers, AMD GPUs) and NVIDIA NVML.
+  Modes: *Auto* (BIOS/driver), *Fixed*, *Curve* on any temperature sensor, and *In-cooler curve*
+  stored in Kraken X3/Z3/2023 and Corsair Hydro Platinum coolers.
+- **Safety model**: per-kind duty floors that no client or preset can undercut, curves forced
+  to rise with temperature, 100 % when a curve's sensor disappears, and hand-back of every fan
+  to the BIOS/driver on stop — including crashes, via `ExecStopPost=thermalhub --release`.
+- **Lighting**: liquidctl RGB controllers (effects, colours, speed, direction) and OpenRGB
+  devices (motherboard, RAM, GPU, peripherals) with NZXT devices excluded from OpenRGB.
+- **Kraken LCD**: screen on/off, brightness, rotation, coolant-temperature screen.
+- **Web dashboard / PWA** for desktop and phone: live temperatures and history, system panel
+  (CPU per core, memory, network, disk, all sensors), presets, demo mode.
+- **Settings panel** with a setup checklist, safety limits, fallback curves, sensor and backend
+  selection, OpenRGB connection and token rotation — applied live, stored in
+  `/var/lib/thermalhub/settings.json`.
+- **Automatic setup** (`install.sh` / `thermalhub-setup`): dependencies for apt, dnf, zypper and
+  pacman; fan-controller driver detection and persistence; udev rules and ACLs so the service
+  runs unprivileged; OpenRGB install, user service and NZXT-detector switch-off; firewall rule
+  for the local network; NVIDIA opt-in; detection of conflicting fan tools; `--diagnose`.
+- **Packages**: `.deb`, `.rpm` and Arch packages with an offline wheelhouse, built by CI.
+- Token-protected HTTP API (`/api/state`, `/api/channel`, `/api/settings`, …).
+
+### Migration
+- Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
+  fan settings and presets are carried over and the old service, rules and user are removed.
+
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/codeaiforge/thermal-hub/releases/tag/v0.1.0

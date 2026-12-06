@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 CodeAIForge
+#
+# ThermalHub setup — installs and configures everything ThermalHub needs. Safe to re-run.
+# Installed as:  sudo thermalhub-setup [options]
+#
+# Options
+#   --nvidia-control      allow NVIDIA fan control (runs ThermalHub as root; NVIDIA requires it)
+#   --no-nvidia-control   run as the unprivileged 'thermalhub' user again
+#   --acpi-lax            add acpi_enforce_resources=lax to the kernel command line (some boards
+#                         need it for motherboard fan control; takes effect after a reboot)
+#   --no-openrgb          don't install or configure OpenRGB
+#   --no-firewall         don't add a firewall rule
+#   --yes, -y             answer yes to questions
+#   --package             (used by the .deb/.rpm/Arch package scripts) non-interactive; the
+#                         optional parts (OpenRGB, NVIDIA, sensors-detect) are left for a later
+#                         sudo thermalhub-setup
+set -euo pipefail
+[ "$EUID" -eq 0 ] || exec sudo -- "$0" "$@"
+
+NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0
+for a in "$@"; do
+  case "$a" in
+    --nvidia-control) NVIDIA=1 ;;
+    --no-nvidia-control) NVIDIA=-1 ;;
+    --acpi-lax) ACPI_LAX=1 ;;
+    --no-openrgb) OPENRGB=0 ;;
+    --no-firewall) FIREWALL=0 ;;
+    --yes|-y) YES=1 ;;
+    --package) POSTINST=1 ;;
+    -h|--help) sed -n '5,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $a (see --help)"; exit 2 ;;
+  esac
+done
+
+SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+APP=/opt/thermalhub
+ETC=/etc/thermalhub
+CONF=$ETC/config.json
+STATE=/var/lib/thermalhub
+MODS=/etc/modules-load.d/thermalhub.conf
+SVC_USER=thermalhub
+# MANAGED: the files were installed by a .deb/.rpm/Arch package, which owns them; only configure.
+MANAGED=$POSTINST
+{ command -v dpkg >/dev/null && dpkg -S "$APP/bin/thermalhub" >/dev/null 2>&1; } && MANAGED=1
+{ command -v rpm >/dev/null && rpm -qf "$APP/bin/thermalhub" >/dev/null 2>&1; } && MANAGED=1
+{ command -v pacman >/dev/null && pacman -Qo "$APP/bin/thermalhub" >/dev/null 2>&1; } && MANAGED=1
+if [ "$MANAGED" = 1 ]; then UNIT_DIR=/usr/lib/systemd/system; RULES_DIR=/usr/lib/udev/rules.d
+else UNIT_DIR=/etc/systemd/system; RULES_DIR=/etc/udev/rules.d; fi
+DROPIN=/etc/systemd/system/thermalhub.service.d/nvidia-root.conf
+USER_DESKTOP="${SUDO_USER:-}"
+[ "$USER_DESKTOP" = "root" ] && USER_DESKTOP=""
+WARN=()
+
+if [ -t 1 ]; then B=$'\033[1m' G=$'\033[32m' Y=$'\033[33m' N=$'\033[0m'; else B="" G="" Y="" N=""; fi
+step() { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
+ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
+note() { printf '  · %s\n' "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; WARN+=("$*"); }
+ask()  { [ "$YES" = 1 ] && return 0; [ "$POSTINST" = 1 ] && return 1; [ -t 0 ] || return 1; read -r -p "  $1 [y/N] " r; [[ "$r" =~ ^[Yy] ]]; }
+persist_module() { touch "$MODS"; grep -qx "$1" "$MODS" || echo "$1" >> "$MODS"; }
+pwm_chips() {  # hwmon chips (except NZXT, which liquidctl drives) that expose fan PWM controls
+  for d in /sys/class/hwmon/hwmon*; do
+    n=$(cat "$d/name" 2>/dev/null || true)
+    case "$n" in nzxt*|"") continue ;; esac
+    ls "$d"/pwm[0-9]* >/dev/null 2>&1 && echo "$n"
+  done | sort -u
+}
+
+# Package manager abstraction (tarball installs only; packages declare their dependencies).
+PM=""
+for c in apt-get dnf zypper pacman; do command -v "$c" >/dev/null && { PM=$c; break; }; done
+pm_install() {  # pm_install <apt names> <dnf names> <zypper names> <pacman names>
+  case "$PM" in
+    apt-get) DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $1 >/dev/null ;;
+    dnf)     dnf install -y -q $2 >/dev/null ;;
+    zypper)  zypper --non-interactive -q install $3 >/dev/null ;;
+    pacman)  pacman -S --needed --noconfirm $4 >/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+pm_has() {  # can the distribution install this package?
+  case "$PM" in
+    apt-get) apt-cache show "$1" >/dev/null 2>&1 ;;
+    dnf)     dnf -q info "$1" >/dev/null 2>&1 ;;
+    zypper)  zypper -q info "$1" 2>/dev/null | grep -q "^Name" ;;
+    pacman)  pacman -Si "$1" >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# --------------------------------------------------------------------------- stop while we work
+for s in thermalhub nzxt-bridge; do
+  if systemctl is-active --quiet "$s" 2>/dev/null; then
+    step "Stopping $s (fans are handed back to the BIOS meanwhile)"
+    systemctl stop "$s" && ok "stopped"
+  fi
+done
+
+# --------------------------------------------------------------------------- packages
+if [ "$MANAGED" = 0 ]; then
+  step "Packages"
+  [ -n "$PM" ] || { echo "No supported package manager (apt, dnf, zypper, pacman) found."; exit 1; }
+  [ "$PM" = apt-get ] && { apt-get update -qq || warn "apt-get update failed; using cached package lists"; }
+  if pm_install "python3-venv acl lm-sensors qrencode" "python3 acl lm_sensors qrencode" \
+                "python3 acl sensors qrencode" "python acl lm_sensors qrencode"; then
+    ok "python, acl, lm-sensors, qrencode ($PM)"
+  else
+    warn "some packages failed to install via $PM; continuing"
+  fi
+fi
+
+# --------------------------------------------------------------------------- service user + files
+step "Service user and files"
+if ! id "$SVC_USER" >/dev/null 2>&1; then
+  if getent group "$SVC_USER" >/dev/null; then useradd --system --no-create-home --shell /usr/sbin/nologin -g "$SVC_USER" "$SVC_USER"
+  else useradd --system --no-create-home --shell /usr/sbin/nologin --user-group "$SVC_USER"; fi
+fi
+ok "user '$SVC_USER'"
+if [ "$MANAGED" = 0 ]; then
+  install -d "$APP/lib" "$APP/bin" "$APP/libexec"
+  rm -rf "$APP/lib/thermalhub" && cp -r "$SRC/src/thermalhub" "$APP/lib/thermalhub"
+  find "$APP/lib" -name __pycache__ -prune -exec rm -rf {} +
+  install -m 0755 "$SRC/packaging/bin/thermalhub" "$APP/bin/thermalhub"
+  install -m 0755 "$SRC/packaging/helpers/hwmon-perms.sh" "$APP/libexec/hwmon-perms.sh"
+  install -m 0755 "$SRC/packaging/helpers/openrgb-detectors.py" "$APP/libexec/openrgb-detectors.py"
+  if [ "$SRC" != "$APP/setup" ]; then   # keep a copy of the installer for thermalhub-setup
+    rm -rf "$APP/setup.new"; install -d "$APP/setup.new"
+    cp -r "$SRC/install.sh" "$SRC/uninstall.sh" "$SRC/src" "$SRC/packaging" "$APP/setup.new/"
+    [ -d "$SRC/wheelhouse" ] && cp -r "$SRC/wheelhouse" "$APP/setup.new/"
+    rm -rf "$APP/setup" && mv "$APP/setup.new" "$APP/setup"
+  fi
+  ln -sf "$APP/bin/thermalhub" /usr/local/bin/thermalhub
+  ln -sf "$APP/setup/install.sh" /usr/local/sbin/thermalhub-setup
+fi
+[ -x "$APP/venv/bin/python" ] || python3 -m venv "$APP/venv"
+REQS=("liquidctl==1.16.0" "openrgb-python==0.3.8" "nvidia-ml-py==13.615.71")
+WHEELS=""; for w in "$SRC/wheelhouse" "$APP/setup/wheelhouse" "$APP/wheelhouse"; do [ -d "$w" ] && { WHEELS=$w; break; }; done
+if [ -n "$WHEELS" ] && "$APP/venv/bin/pip" install -q --no-index --find-links "$WHEELS" "${REQS[@]}" 2>/dev/null; then
+  ok "Python dependencies installed offline"
+else
+  "$APP/venv/bin/pip" install -q --disable-pip-version-check "${REQS[@]}"
+  ok "Python dependencies installed from PyPI"
+fi
+ok "ThermalHub $("$APP/bin/thermalhub" --version 2>/dev/null | awk '{print $2}') in $APP — commands: thermalhub, thermalhub-setup"
+
+# --------------------------------------------------------------------------- configuration (+ migration)
+step "Configuration"
+install -d -m 0750 -o root -g "$SVC_USER" "$ETC"
+if [ ! -f "$CONF" ] && [ -f /etc/nzxt-bridge/config.json ]; then
+  sed 's#/var/lib/nzxt-bridge#/var/lib/thermalhub#g' /etc/nzxt-bridge/config.json > "$CONF"
+  ok "migrated settings from nzxt-bridge (same token)"
+fi
+if [ ! -f "$CONF" ]; then
+  TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+  printf '{\n  "bind": "0.0.0.0",\n  "port": 8420,\n  "token": "%s"\n}\n' "$TOKEN" > "$CONF"
+  ok "created $CONF"
+else
+  ok "kept $CONF"
+fi
+chown root:"$SVC_USER" "$CONF" && chmod 0640 "$CONF"
+install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$STATE"
+if [ -d /var/lib/nzxt-bridge ] && [ ! -f "$STATE/state.json" ]; then
+  cp -a /var/lib/nzxt-bridge/. "$STATE/" && chown -R "$SVC_USER:$SVC_USER" "$STATE"
+  ok "migrated fan settings, presets and dashboard settings"
+fi
+PORT="$(python3 -c "import json; print(json.load(open('$CONF')).get('port', 8420))")"
+
+# --------------------------------------------------------------------------- remove nzxt-bridge (pre-1.0 name)
+if [ -e /etc/systemd/system/nzxt-bridge.service ] || [ -d /opt/nzxt-bridge ]; then
+  step "Removing the old nzxt-bridge install"
+  systemctl disable --now nzxt-bridge.service >/dev/null 2>&1 || true
+  rm -rf /etc/systemd/system/nzxt-bridge.service /etc/systemd/system/nzxt-bridge.service.d /opt/nzxt-bridge
+  rm -f /usr/lib/systemd/system-sleep/nzxt-bridge /usr/local/sbin/nzxt-bridge-setup /etc/modules-load.d/nzxt-bridge.conf \
+        /etc/udev/rules.d/70-nzxt-bridge.rules /etc/udev/rules.d/71-nzxt-bridge-hwmon.rules /etc/udev/rules.d/99-nzxt-bridge-acl.rules
+  id nzxt >/dev/null 2>&1 && userdel nzxt 2>/dev/null || true
+  getent group nzxt >/dev/null && groupdel nzxt 2>/dev/null || true
+  ok "removed (settings were carried over; /etc/nzxt-bridge and /var/lib/nzxt-bridge kept as backup)"
+fi
+
+# --------------------------------------------------------------------------- fan controller driver
+step "Motherboard fan controller"
+modprobe -q coretemp 2>/dev/null || true; modprobe -q k10temp 2>/dev/null || true
+CHIPS="$(pwm_chips)"
+if [ -z "$CHIPS" ]; then
+  # Super I/O drivers only probe their own I/O ports and refuse to load if the chip isn't there,
+  # so trying them is safe. sensors-detect (which also probes SMBus) is the last resort.
+  for m in nct6775 nct6683 it87 f71882fg w83627ehf; do
+    if modprobe -q "$m" 2>/dev/null; then
+      sleep 1
+      if [ -n "$(pwm_chips)" ]; then persist_module "$m"; ok "loaded $m (also at every boot)"; break; fi
+      modprobe -q -r "$m" 2>/dev/null || true
+    fi
+  done
+  if [ -z "$(pwm_chips)" ] && [ "$POSTINST" = 0 ] && command -v sensors-detect >/dev/null; then
+    note "no Super I/O driver matched; running sensors-detect --auto"
+    OUT="$(sensors-detect --auto 2>&1 < /dev/null || true)"
+    for m in $(printf '%s\n' "$OUT" | sed -n '/#----cut here----/,/#----cut here----/p' | grep -vE '^#|^$' | awk '{print $1}'); do
+      modprobe -q "$m" 2>/dev/null && persist_module "$m" && ok "loaded $m (also at every boot)"
+    done
+  fi
+  CHIPS="$(pwm_chips)"
+fi
+if [ -n "$CHIPS" ]; then
+  ok "fan controls found: $(echo $CHIPS | tr ' ' ',')"
+elif dmesg 2>/dev/null | grep -qiE "(nct6775|it87|nct6683).*(ACPI|resource|busy)|ACPI.*conflict.*(0x2e|0x4e|0x290|0x295)"; then
+  if [ "$ACPI_LAX" = 1 ]; then
+    if command -v grubby >/dev/null; then
+      grubby --update-kernel=ALL --args="acpi_enforce_resources=lax" && ok "added acpi_enforce_resources=lax — reboot, then run: sudo thermalhub-setup"
+    elif [ -f /etc/default/grub ] && ! grep -q "acpi_enforce_resources=lax" /etc/default/grub; then
+      sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 acpi_enforce_resources=lax"/' /etc/default/grub
+      if command -v update-grub >/dev/null; then update-grub >/dev/null 2>&1; else grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1; fi
+      ok "added acpi_enforce_resources=lax — reboot, then run: sudo thermalhub-setup"
+    else
+      warn "could not find a supported boot loader configuration to add acpi_enforce_resources=lax"
+    fi
+  else
+    warn "the firmware (ACPI) reserves the fan controller. Fix: sudo thermalhub-setup --acpi-lax, then reboot"
+  fi
+elif [ "$POSTINST" = 1 ]; then
+  warn "no motherboard fan controls found yet — run: sudo thermalhub-setup (it can also run sensors-detect)"
+else
+  warn "no motherboard fan controls found (the board may need a newer kernel or the out-of-tree it87 driver)"
+fi
+
+# --------------------------------------------------------------------------- udev rules + permissions
+step "Device permissions"
+if [ "$MANAGED" = 0 ]; then
+  for r in 70-thermalhub.rules 71-thermalhub-hwmon.rules 99-thermalhub-acl.rules; do
+    install -D -m 0644 "$SRC/packaging/udev/$r" "$RULES_DIR/$r"
+  done
+  install -D -m 0755 "$SRC/packaging/systemd/thermalhub.sleep" /usr/lib/systemd/system-sleep/thermalhub
+fi
+udevadm control --reload 2>/dev/null || true   # no udevd in containers/chroots
+udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --action=change 2>/dev/null || true
+udevadm settle 2>/dev/null || true
+for h in /sys/class/hwmon/hwmon*; do "$APP/libexec/hwmon-perms.sh" "$h"; done
+for d in /sys/class/hidraw/hidraw*; do grep -qi ":00001E71:" "$d/device/uevent" 2>/dev/null && setfacl -m "g:$SVC_USER:rw" "/dev/$(basename "$d")" || true; done
+ok "USB (NZXT), fan PWM and suspend/resume"
+
+# --------------------------------------------------------------------------- OpenRGB
+if [ "$OPENRGB" = 1 ] && [ "$POSTINST" = 1 ]; then
+  note "OpenRGB is set up by: sudo thermalhub-setup (it needs your desktop user)"
+elif [ "$OPENRGB" = 1 ]; then
+  step "OpenRGB"
+  ORGB=""
+  if command -v openrgb >/dev/null; then ORGB="$(command -v openrgb)"; ok "already installed: $ORGB"
+  elif pm_has openrgb; then
+    pm_install openrgb openrgb openrgb openrgb && ORGB="$(command -v openrgb)" && ok "installed from your distribution"
+  elif command -v flatpak >/dev/null; then
+    note "not in your distribution's repositories; installing from Flathub"
+    flatpak install -y --noninteractive --system flathub org.openrgb.OpenRGB >/dev/null 2>&1 \
+      && ORGB="flatpak run org.openrgb.OpenRGB" && ok "installed from Flathub"
+    RULES="$(find /var/lib/flatpak/app/org.openrgb.OpenRGB -name '60-openrgb.rules' 2>/dev/null | head -1)"
+    if [ -n "$RULES" ]; then install -m 0644 "$RULES" /etc/udev/rules.d/60-openrgb.rules && udevadm control --reload && udevadm trigger && ok "OpenRGB device rules"
+    else warn "OpenRGB's udev rules were not found in the Flatpak; some RGB devices may be inaccessible"; fi
+  fi
+  if [ -z "$ORGB" ]; then
+    warn "could not install OpenRGB automatically — get it from https://openrgb.org, then run: sudo thermalhub-setup"
+  else
+    modprobe -q i2c-dev 2>/dev/null && persist_module i2c-dev   # RAM / motherboard RGB live on SMBus
+    if [ -n "$USER_DESKTOP" ]; then
+      UHOME="$(getent passwd "$USER_DESKTOP" | cut -d: -f6)"; UID_D="$(id -u "$USER_DESKTOP")"
+      UNIT_USER="$UHOME/.config/systemd/user"
+      sudo -u "$USER_DESKTOP" mkdir -p "$UNIT_USER/default.target.wants"
+      cat > "$UNIT_USER/openrgb-server.service" <<UNIT
+[Unit]
+Description=OpenRGB SDK server (used by ThermalHub)
+
+[Service]
+ExecStart=$ORGB --server --server-port 6742 --noautoconnect
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+      chown "$USER_DESKTOP": "$UNIT_USER/openrgb-server.service"
+      sudo -u "$USER_DESKTOP" ln -sf ../openrgb-server.service "$UNIT_USER/default.target.wants/openrgb-server.service"
+      UCTL=(sudo -u "$USER_DESKTOP" XDG_RUNTIME_DIR="/run/user/$UID_D" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_D/bus" systemctl --user)
+      if "${UCTL[@]}" daemon-reload 2>/dev/null; then
+        "${UCTL[@]}" restart openrgb-server.service 2>/dev/null || true
+        # OpenRGB writes its detector list on first start; switch every NZXT detector off so it never
+        # touches devices liquidctl already drives (two programs on one controller collide).
+        OCONF="$UHOME/.config/OpenRGB/OpenRGB.json"
+        for _ in $(seq 1 20); do [ -s "$OCONF" ] && grep -q '"detectors"' "$OCONF" && break; sleep 1; done
+        if [ -s "$OCONF" ] && python3 "$APP/libexec/openrgb-detectors.py" "$OCONF" NZXT; then
+          chown "$USER_DESKTOP": "$OCONF"
+          "${UCTL[@]}" restart openrgb-server.service 2>/dev/null || true
+          ok "OpenRGB server runs at login for $USER_DESKTOP; NZXT detectors disabled"
+        else
+          warn "OpenRGB runs, but its NZXT detectors could not be switched off: disable them in OpenRGB → Settings → Supported Devices"
+        fi
+      else
+        ok "OpenRGB server will start at your next login ($USER_DESKTOP)"
+        warn "log out and back in once, then run: sudo thermalhub-setup (switches off OpenRGB's NZXT detectors)"
+      fi
+    else
+      warn "run this with sudo from your desktop user so OpenRGB can be set up for you"
+    fi
+  fi
+fi
+
+# --------------------------------------------------------------------------- firewall
+if [ "$FIREWALL" = 1 ]; then
+  step "Firewall"
+  DEV="$(ip -o -4 route show default 2>/dev/null | awk '{print $5; exit}' || true)"
+  CIDR="$(ip -o -4 addr show dev "$DEV" 2>/dev/null | awk '{print $4; exit}' || true)"
+  NET="$(python3 -c "import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]).network)" "$CIDR" 2>/dev/null || true)"
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    [ -n "$NET" ] && ufw allow from "$NET" to any port "$PORT" proto tcp comment thermalhub >/dev/null && ok "ufw: allowed $NET → port $PORT"
+    ip link show tailscale0 >/dev/null 2>&1 && ufw allow in on tailscale0 to any port "$PORT" proto tcp comment thermalhub >/dev/null && ok "ufw: allowed Tailscale"
+  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    [ -n "$NET" ] && firewall-cmd -q --permanent --add-rich-rule="rule family=ipv4 source address=$NET port port=$PORT protocol=tcp accept" && firewall-cmd -q --reload && ok "firewalld: allowed $NET → port $PORT"
+  else
+    ok "no active firewall; nothing to do"
+  fi
+fi
+
+# --------------------------------------------------------------------------- NVIDIA
+if command -v nvidia-smi >/dev/null || [ -e /proc/driver/nvidia ]; then
+  step "NVIDIA"
+  if [ "$NVIDIA" = 0 ] && [ ! -f "$DROPIN" ] && [ "$POSTINST" = 0 ] && [ -t 0 ] && [ "$YES" = 0 ]; then
+    note "NVIDIA only allows fan control to root. Allowing it runs ThermalHub as root (less isolation)."
+    if ask "Allow NVIDIA fan control?"; then NVIDIA=1; else NVIDIA=-1; fi
+  fi
+  if [ "$NVIDIA" = 1 ]; then
+    install -d "$(dirname "$DROPIN")"
+    printf '[Service]\nUser=root\nGroup=root\n' > "$DROPIN"; ok "ThermalHub runs as root: NVIDIA fans controllable"
+  elif [ "$NVIDIA" = -1 ]; then
+    rm -f "$DROPIN"; ok "NVIDIA fans read-only (ThermalHub runs as '$SVC_USER')"
+  elif [ -f "$DROPIN" ]; then ok "NVIDIA fan control stays enabled"
+  else ok "NVIDIA fans read-only (enable: sudo thermalhub-setup --nvidia-control)"; fi
+fi
+
+# --------------------------------------------------------------------------- conflicting tools
+step "Other fan tools"
+RIVALS=()
+for s in coolercontrold fancontrol thinkfan nbfc_service; do systemctl is-active --quiet "$s" 2>/dev/null && RIVALS+=("$s"); done
+if [ ${#RIVALS[@]} -eq 0 ]; then ok "none running"
+else
+  for s in "${RIVALS[@]}"; do
+    if ask "$s also controls fans and will fight ThermalHub. Stop and disable it?"; then systemctl disable --now "$s" >/dev/null 2>&1 && ok "disabled $s"
+    else warn "$s is running and will fight ThermalHub for the fans"; fi
+  done
+fi
+
+# --------------------------------------------------------------------------- service
+step "Service"
+[ "$MANAGED" = 0 ] && install -D -m 0644 "$SRC/packaging/systemd/thermalhub.service" "$UNIT_DIR/thermalhub.service"
+systemctl daemon-reload 2>/dev/null || true
+systemctl enable thermalhub.service >/dev/null 2>&1 || true
+systemctl restart thermalhub.service || true
+sleep 3
+if systemctl is-active --quiet thermalhub; then ok "running"; else warn "service failed to start: journalctl -u thermalhub -b"; fi
+
+# --------------------------------------------------------------------------- summary
+step "Check"
+RUNAS=$SVC_USER; [ -f "$DROPIN" ] && RUNAS=root
+timeout 60 sudo -u "$RUNAS" "$APP/bin/thermalhub" --config "$CONF" --diagnose 2>&1 | sed 's/^/  /' || true
+
+TOKEN="$(python3 - "$CONF" "$STATE/settings.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+try:
+    cfg.update({k: v for k, v in json.load(open(sys.argv[2])).items() if k == "token"})
+except Exception:
+    pass
+print(cfg["token"])
+PY
+)"
+IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+URL="http://${IP:-localhost}:$PORT/#token=$TOKEN"
+echo
+echo "${B}ThermalHub is installed.${N}"
+echo "  This PC:  http://localhost:$PORT/#token=$TOKEN"
+echo "  Network:  $URL"
+[ "$POSTINST" = 0 ] && command -v qrencode >/dev/null && qrencode -t ansiutf8 "$URL"
+if [ ${#WARN[@]} -gt 0 ]; then
+  printf '\n%sNeeds attention:%s\n' "$Y" "$N"; for w in "${WARN[@]}"; do echo "  - $w"; done
+fi
+echo
+if [ "$POSTINST" = 1 ]; then echo "Finish the optional parts (OpenRGB, NVIDIA, sensors-detect): sudo thermalhub-setup"
+else echo "Re-run any time: sudo thermalhub-setup   (checks and repairs everything)"; fi

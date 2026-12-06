@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0e11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ThermalHub">
+<title>ThermalHub</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#0c0e11; --panel:#14171c; --panel2:#1a1e24; --line:#252a32; --text:#e7eaee; --muted:#8a93a0;
+  --liquid:#3fb8e8; --cpu:#ff8a3d; --ok:#3ddc97; --warn:#ffc857; --bad:#ff5d6c; --accent:#8b7bff;
+  --r:14px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(24px + env(safe-area-inset-bottom)) env(safe-area-inset-left)}
+button,input,select{font:inherit;color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:0 14px}
+header{display:flex;align-items:center;gap:12px;padding:14px 0 10px;position:sticky;top:0;background:linear-gradient(var(--bg) 75%,transparent);z-index:5}
+.logo{width:30px;height:30px;flex:none}
+h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
+.sub{color:var(--muted);font-size:12px}
+.gear{margin-left:auto;width:38px;height:34px;display:grid;place-items:center;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer}.gear:hover{border-color:#3a414c}
+.pill{display:flex;align-items:center;gap:7px;padding:6px 11px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:12.5px;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.live{background:var(--ok);box-shadow:0 0 0 3px #3ddc9730}
+.dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)}
+.banner{display:none;margin:4px 0 12px;padding:10px 12px;border-radius:10px;background:#8b7bff1a;border:1px solid #8b7bff55;font-size:13px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.kpi .lbl{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
+.kpi .val{font-size:28px;font-weight:650;font-variant-numeric:tabular-nums;margin-top:2px;letter-spacing:-.5px}
+.kpi .val small{font-size:14px;color:var(--muted);font-weight:500;margin-left:2px}
+.kpi .meta{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.sw{width:9px;height:9px;border-radius:3px;display:inline-block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;min-width:0;display:flex;flex-direction:column}
+.card.wide{grid-column:1/-1}
+.card h2{font-size:14px;margin:0 0 2px;font-weight:650;display:flex;align-items:center;gap:8px}
+.card h2 .tag{font-size:11px;color:var(--muted);font-weight:500;background:var(--panel2);border:1px solid var(--line);padding:1px 7px;border-radius:99px}
+.card .desc{color:var(--muted);font-size:12.5px;margin:0 0 12px}
+.read{display:flex;gap:16px;margin:6px 0 12px;font-variant-numeric:tabular-nums}
+.read b{font-size:20px;font-weight:650}
+.read span{color:var(--muted);font-size:12px;display:block}
+.seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px;margin-bottom:12px;overflow-x:auto}
+.seg button{flex:1;border:0;background:transparent;padding:7px 8px;border-radius:7px;cursor:pointer;color:var(--muted);font-size:13px;white-space:nowrap}
+.seg button.on{background:#2a303a;color:var(--text);font-weight:600}
+.row{display:flex;align-items:center;gap:10px;margin:8px 0;flex-wrap:wrap}
+.row label{color:var(--muted);font-size:12.5px;min-width:64px}
+input[type=range]{flex:1;accent-color:var(--accent);min-width:120px;height:28px}
+.num{font-variant-numeric:tabular-nums;min-width:46px;text-align:right;font-weight:600}
+select{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;flex:1;min-width:0}
+input[type=text],input[type=password]{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;flex:1;min-width:0}
+.btn{border:1px solid var(--line);background:var(--panel2);padding:8px 13px;border-radius:9px;cursor:pointer;font-size:13.5px;white-space:nowrap}
+.btn:hover{border-color:#3a414c}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:disabled{opacity:.5;cursor:default}
+.btn.sm{padding:5px 9px;font-size:12.5px}
+.btn.danger{color:var(--bad)}
+.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:auto;padding-top:12px;align-items:center}
+.actions .note{margin-right:auto;color:var(--muted);font-size:12px}
+.curve{width:100%;height:auto;display:block;touch-action:none;user-select:none;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
+.curve text{fill:var(--muted);font-size:10px;font-family:inherit}
+.curve .grid line{stroke:#262b33;stroke-width:1}
+.curve circle{cursor:grab;stroke:var(--bg);stroke-width:2}
+.curve circle.sel{stroke:#fff}
+.pts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.pts .p{font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:3px 7px;font-variant-numeric:tabular-nums;cursor:pointer}
+.pts .p.sel{border-color:var(--accent)}
+.colors{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.colors input[type=color]{width:40px;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:2px;cursor:pointer}
+.swatches{display:flex;gap:6px;flex-wrap:wrap}
+.swatches button{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);cursor:pointer}
+.chart{width:100%;height:140px;display:block}
+.legend{display:flex;gap:14px;color:var(--muted);font-size:12px;margin-bottom:6px}
+.legend span{display:flex;align-items:center;gap:6px}
+.presets{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.preset{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 8px 7px 12px}
+.preset span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info{font-size:12.5px;color:var(--muted);margin:4px 0 0;padding-left:0;list-style:none}
+.info li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding:4px 0}
+.info li b{color:var(--text);font-weight:500;text-align:right}
+.err{color:var(--bad);font-size:12.5px;margin-top:6px}
+.empty{color:var(--muted);font-size:13px}
+#toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);opacity:0;background:#222831;border:1px solid var(--line);padding:10px 14px;border-radius:10px;font-size:13.5px;transition:.2s;pointer-events:none;max-width:90vw;z-index:20}
+#toast.show{opacity:1;transform:translateX(-50%)}
+#toast.bad{border-color:var(--bad)}
+.overlay{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;z-index:30;padding:20px}
+.overlay.show{display:flex}
+.modal{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;max-width:420px;width:100%}
+.modal h3{margin:0 0 6px;font-size:16px}
+.modal p{color:var(--muted);font-size:13px;margin:0 0 14px}
+.sys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:10px}
+.tile{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:11px 12px;min-width:0}
+.tile .lbl{color:var(--muted);font-size:12px}
+.tile .big{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;margin:2px 0}
+.tile .big small{font-size:12.5px;color:var(--muted);font-weight:500;margin-left:3px}
+.tile .meta{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:7px;border-radius:99px;background:#232830;overflow:hidden;margin:7px 0 4px;display:flex}
+.bar i{display:block;height:100%}
+.cores{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;height:34px;align-items:end;margin-top:8px}
+.cores i{display:block;background:var(--accent);border-radius:2px 2px 0 0;min-height:2px;transition:height .4s}
+.sysmeta{color:var(--muted);font-size:12.5px;display:flex;gap:14px;flex-wrap:wrap}
+.sens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.sens h3{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 4px}
+.sens ul{list-style:none;margin:0;padding:0;font-size:12.5px}
+.sens li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px dashed var(--line)}
+.sens li span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sens li b{font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (max-width:760px){.sys{grid-template-columns:repeat(2,minmax(0,1fr))}.sens{grid-template-columns:1fr}}
+.switch{width:44px;height:26px;border-radius:99px;border:1px solid var(--line);background:#2a303a;position:relative;cursor:pointer;padding:0;flex:none;transition:background .2s}
+.switch i{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#cfd5dc;transition:transform .2s}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch.on i{transform:translateX(18px);background:#fff}
+.switch:disabled{opacity:.6}
+.fanlist{display:flex;flex-direction:column;gap:6px}
+.fanrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto 14px;gap:10px;align-items:center;text-align:left;width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;cursor:pointer;font-size:13.5px}
+.fanrow:hover{border-color:#3a414c}.fanrow.open{border-color:var(--accent)}
+.fanrow .fl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fanrow .fl small{color:var(--muted)}
+.fanrow .fv{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.fanrow .chev{color:var(--muted)}
+.badge{font-size:11px;padding:2px 7px;border-radius:99px;border:1px solid var(--line);white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.badge.m-curve{border-color:#ff8a3d88;color:#ffb380}.badge.m-fixed{border-color:#8b7bff88;color:#b9afff}.badge.m-hardware{border-color:#3fb8e888;color:#8fd6f2}.badge.m-auto{color:var(--muted)}
+.fanedit{padding:10px 4px 6px}
+@media (max-width:420px){.fanrow{grid-template-columns:minmax(0,1fr) auto auto 14px}.fanrow .fv[data-duty]{display:none}}
+.sheet{align-items:stretch;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+.sheet .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;width:100%;max-width:760px;display:flex;flex-direction:column;max-height:100%;overflow:hidden}
+.phead,.pfoot{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.phead h2{margin:0;font-size:16px;flex:1}
+.pfoot{border-top:1px solid var(--line);border-bottom:0}.pfoot .note{margin-left:auto;color:var(--muted);font-size:12.5px}
+.pbody{overflow-y:auto;padding:4px 16px 16px;overscroll-behavior:contain}
+.sset{padding:14px 0;border-bottom:1px solid var(--line)}.sset:last-child{border-bottom:0}
+.sset h3{margin:0 0 4px;font-size:14px}
+.hint{color:var(--muted);font-size:12px;margin:2px 0 4px}
+.sset .row label{min-width:132px}
+.sset .curve{max-width:440px}
+.fbgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}@media (max-width:640px){.fbgrid{grid-template-columns:1fr}}
+.trow{justify-content:space-between;flex-wrap:nowrap}.trow .tl{min-width:0}
+.checks{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.chk{display:flex;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.ci{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#0c0e11}
+.s-ok .ci{background:var(--ok)}.s-warn .ci{background:var(--warn)}.s-error .ci{background:var(--bad)}.s-info .ci{background:#8a93a0}
+.cb{min-width:0;flex:1}.ct{font-size:13.5px}
+.fix{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}.fix code{flex:1;min-width:0;overflow-wrap:anywhere;padding:5px 8px}
+code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
+@media (max-width:760px){
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .kpi .val{font-size:24px}
+  .grid{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#1a1e24"/><circle cx="32" cy="32" r="17" fill="none" stroke="#3fb8e8" stroke-width="5"/><path d="M32 15a17 17 0 0 1 17 17" fill="none" stroke="#ff8a3d" stroke-width="5" stroke-linecap="round"/><circle cx="32" cy="32" r="5" fill="#8b7bff"/></svg>
+    <div><h1>ThermalHub</h1><div class="sub" id="host">—</div></div>
+    <button class="gear" id="gearBtn" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <div class="pill" title="Connection"><span class="dot" id="dot"></span><span id="conn">Connecting…</span></div>
+  </header>
+
+  <div class="banner" id="demoBanner"><b>Demo mode.</b> No ThermalHub service reachable from this page, so readings are simulated and nothing touches hardware. Install ThermalHub on the PC and open <code>http://&lt;pc&gt;:8420</code> to control real hardware.</div>
+
+  <section class="kpis">
+    <div class="kpi"><div class="lbl"><i class="sw" style="background:var(--liquid)"></i>Liquid</div><div class="val" id="kLiquid">–</div><div class="meta">coolant temperature</div></div>
+    <div class="kpi"><div class="lbl"><i class="sw" style="background:var(--cpu)"></i>CPU</div><div class="val" id="kCpu">–</div><div class="meta" id="kCpuSensor">sensor</div></div>
+    <div class="kpi"><div class="lbl">Pump</div><div class="val" id="kPump">–</div><div class="meta" id="kPumpDuty">duty</div></div>
+    <div class="kpi"><div class="lbl">Radiator fans</div><div class="val" id="kFan">–</div><div class="meta" id="kFanDuty">duty</div></div>
+  </section>
+
+  <section class="grid" id="grid">
+    <div class="card wide">
+      <h2>Temperatures <span class="tag">last 10 min</span></h2>
+      <div class="legend"><span><i class="sw" style="background:var(--liquid)"></i>Liquid</span><span><i class="sw" style="background:var(--cpu)"></i>CPU</span></div>
+      <canvas class="chart" id="chart"></canvas>
+    </div>
+    <div class="card wide" id="sysCard">
+      <h2>System <span class="tag" id="sysHost">—</span></h2>
+      <div class="sysmeta" id="sysMeta"></div>
+      <div class="sys" id="sysTiles"><div class="empty">Waiting for data…</div></div>
+      <div class="sens" id="sysSensors"></div>
+    </div>
+    <div id="controls" style="display:contents"></div>
+    <div class="card">
+      <h2>Presets</h2>
+      <p class="desc">Save every current setting (curves, lighting, screen) under a name.</p>
+      <div class="row"><input type="text" id="presetName" placeholder="e.g. Quiet night" maxlength="40"><button class="btn primary" id="presetSave">Save</button></div>
+      <div class="presets" id="presetList"></div>
+    </div>
+    <div class="card">
+      <h2>Devices</h2>
+      <div id="devInfo"><div class="empty">No devices yet.</div></div>
+      <div class="actions"><button class="btn sm" id="tokenBtn">Change token</button><button class="btn sm" id="reconnect">Reconnect</button></div>
+    </div>
+  </section>
+</div>
+
+<div class="overlay sheet" id="settingsOverlay" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="panel">
+    <div class="phead"><h2>Settings</h2><button class="btn sm" id="setClose">Close</button></div>
+    <div class="pbody" id="settingsBody"></div>
+    <div class="pfoot"><button class="btn sm" id="setReset">Reset to defaults</button><span class="note" id="setDirty"></span><button class="btn primary" id="setSave" disabled>Save</button></div>
+  </div>
+</div>
+<div class="overlay" id="tokenOverlay">
+  <div class="modal">
+    <h3>Bridge token</h3>
+    <p>Paste the token printed by the installer (also in <code>/etc/thermalhub/config.json</code>). It stays in this browser only.</p>
+    <div class="row"><input type="password" id="tokenInput" placeholder="token" autocomplete="off"></div>
+    <div class="actions"><button class="btn primary" id="tokenSave">Connect</button></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+};
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const prettyMode = m => m.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
+
+/* ------------------------------------------------------------------ state */
+let token = store.get("thermalhub.token") || store.get("nzxt.token") || "";  // nzxt.token: pre-1.0 installs
+let DEMO = false, S = null, lastRev = -1, lastKeys = "";
+const hist = [];               // {t, liquid, cpu}
+const edits = {};              // per-control unsaved edits
+const DEFAULT_CURVES = {
+  "pump/liquid": [[20, 60], [30, 70], [40, 85], [50, 100]],
+  "fan/liquid": [[20, 25], [30, 40], [35, 60], [40, 80], [45, 100]],
+  "fan/cpu": [[40, 25], [55, 40], [70, 65], [80, 85], [90, 100]],
+};
+
+/* ------------------------------------------------------------------ demo bridge */
+const demo = (() => {
+  const KR = "nzxt-kraken-2023", MB = "nct6798.nct6798.656";
+  const st = {
+    rev: 1, t0: Date.now(),
+    settings: {
+      channels: {
+        [`lc:${KR}:pump`]: { mode: "hardware", points: DEFAULT_CURVES["pump/liquid"] },
+        [`lc:${KR}:fan`]: { mode: "curve", source: `liquid:${KR}`, points: [[25, 30], [32, 45], [38, 70], [45, 100]] },
+        [`hw:${MB}:pwm1`]: { mode: "curve", source: "cpu", points: DEFAULT_CURVES["fan/cpu"] },
+        [`hw:${MB}:pwm2`]: { mode: "fixed", duty: 45 },
+      },
+      color: { "nzxt-2023-rgb-controller": { sync: { mode: "spectrum-wave", colors: [], speed: "normal", direction: "forward" } } },
+      lcd: { [KR]: { brightness: 60, orientation: 0, screen: "liquid" } },
+      openrgb: { "0:ASUS ROG STRIX Z490-E GAMING": { mode: "Static", colors: ["#8b7bff"], speed: null } },
+    },
+    presets: { "Quiet": {}, "Gaming": {} },
+    orgbActive: { "0:ASUS ROG STRIX Z490-E GAMING": "Static", "1:Kingston Fury DDR4": "Spectrum Cycle" },
+  };
+  st.cfgBase = { pump_min_duty: 60, fan_min_duty: 20, case_fan_min_duty: 20, gpu_fan_min_duty: 25, release_duty: 70, poll_interval: 2, cpu_sensor: "auto", hwmon: true, nvidia: true,
+    openrgb: { enabled: true, host: "127.0.0.1", port: 6742, exclude: ["NZXT"] },
+    fallback_curves: { pump: [[20, 60], [30, 70], [40, 85], [50, 100]], fan: [[20, 25], [30, 40], [35, 60], [40, 80], [45, 100]] } };
+  st.cfg = JSON.parse(JSON.stringify(st.cfgBase));
+  const interp = (pts, x) => { pts = [...pts].sort((a, b) => a[0] - b[0]); if (x <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (x - x0) / (x1 - x0); } return pts[pts.length - 1][1]; };
+  const lcModes = { off: [0, 0], fixed: [1, 1], "super-fixed": [1, 40], breathing: [1, 8], fading: [1, 8], pulse: [1, 1], "spectrum-wave": [0, 0], alternating: [2, 2], "starry-night": [1, 1], "rainbow-pulse": [0, 0], "rainbow-flow": [0, 0], "super-rainbow": [0, 0], candle: [0, 1] };
+  const CH = [
+    { id: `lc:${KR}:pump`, backend: "liquidctl", group_id: KR, group: "NZXT Kraken 2023", label: "Pump", kind: "pump", modes: ["fixed", "curve", "hardware"], floor: 60, hw_max: 100, rpmK: 28.4 },
+    { id: `lc:${KR}:fan`, backend: "liquidctl", group_id: KR, group: "NZXT Kraken 2023", label: "Radiator fans", kind: "fan", modes: ["fixed", "curve", "hardware"], floor: 20, hw_max: 100, rpmK: 17.2 },
+    ...[1, 2, 3].map(n => ({ id: `hw:${MB}:pwm${n}`, backend: "hwmon", group_id: MB, group: "Motherboard (nct6798)", label: `Header ${n}`, kind: "case", modes: ["auto", "fixed", "curve"], floor: 20, hw_max: 100, rpmK: 14 + n })),
+    { id: `hw:${MB}:pwm4`, backend: "hwmon", group_id: MB, group: "Motherboard (nct6798)", label: "Header 4", kind: "case", modes: ["auto"], floor: 20, hw_max: 100, rpmK: 0, writable: false, note: "no manual-mode control on this header" },
+    ...[0, 1].map(f => ({ id: `nv:0:fan${f}`, backend: "nvidia", group_id: "nv0", group: "NVIDIA GeForce RTX 3070", label: `GPU fan ${f + 1}`, kind: "gpu", modes: ["auto", "fixed", "curve"], floor: 30, hw_max: 100, rpmK: 0 })),
+  ];
+  const orgbModes = [
+    { name: "Direct", per_led: true, mode_colors: false, colors_min: 0, colors_max: 0, has_speed: false },
+    { name: "Static", per_led: false, mode_colors: true, colors_min: 1, colors_max: 1, has_speed: false },
+    { name: "Breathing", per_led: false, mode_colors: true, colors_min: 1, colors_max: 2, has_speed: true },
+    { name: "Spectrum Cycle", per_led: false, mode_colors: false, colors_min: 0, colors_max: 0, has_speed: true },
+    { name: "Off", per_led: false, mode_colors: false, colors_min: 0, colors_max: 0, has_speed: false },
+  ];
+  function snapshot() {
+    const s = (Date.now() - st.t0) / 1000;
+    const cpu = 52 + 14 * Math.sin(s / 23) + 4 * Math.sin(s / 3.1);
+    const liquid = 33 + 3 * Math.sin(s / 60);
+    const gpu = 47 + 9 * Math.sin(s / 31);
+    const src = { cpu, [`liquid:${KR}`]: liquid, "nv:0": gpu, "hwt:nvme.nvme0:temp1": 41.9, [`hwt:${MB}:temp1`]: 33 };
+    const channels = CH.map(c => {
+      const set = st.settings.channels[c.id] || (c.modes.includes("auto") ? { mode: "auto" } : null);
+      let duty = 40;
+      if (set?.mode === "fixed") duty = set.duty;
+      else if (set?.mode === "curve") duty = interp(set.points, src[set.source] ?? 100);
+      else if (set?.mode === "hardware") duty = interp(set.points, liquid);
+      else duty = c.kind === "gpu" ? (gpu > 50 ? 35 + (gpu - 50) * 2 : 0) : 35 + Math.max(0, cpu - 45);
+      duty = c.modes.includes("auto") && set?.mode === "auto" ? duty : Math.max(c.floor, duty);
+      if (c.writable === false) duty = 0;
+      const rpm = c.kind === "gpu" ? Math.round(duty * 30) : Math.round(duty * c.rpmK);
+      return { ...c, writable: c.writable !== false, note: c.note || null, setting: set, duty: Math.round(duty), rpm: c.kind === "gpu" && !duty ? 0 : rpm };
+    });
+    const pump = channels[0], fan = channels[1];
+    return {
+      ok: true, rev: st.rev, time: Date.now() / 1000, reconnecting: false,
+      cpu: { temp: +cpu.toFixed(1), sensor: "coretemp/Package id 0" },
+      channels,
+      sources: [
+        { id: "cpu", label: "CPU · coretemp/Package id 0", kind: "cpu", value: +cpu.toFixed(1) },
+        { id: `liquid:${KR}`, label: "Liquid · NZXT Kraken 2023", kind: "liquid", value: +liquid.toFixed(1) },
+        { id: "nv:0", label: "GPU · NVIDIA GeForce RTX 3070", kind: "gpu", value: +gpu.toFixed(0) },
+        { id: "hwt:nvme.nvme0:temp1", label: "nvme · Composite", kind: "other", value: 41.9 },
+        { id: `hwt:${MB}:temp1`, label: "nct6798 · SYSTIN", kind: "other", value: 33 },
+      ],
+      devices: [
+        { key: KR, name: "NZXT Kraken 2023", error: null, lcd: true,
+          status: { "Liquid temperature": [+liquid.toFixed(1), "°C"], "Pump speed": [pump.rpm, "rpm"], "Pump duty": [pump.duty, "%"], "Fan speed": [fan.rpm, "rpm"], "Fan duty": [fan.duty, "%"] },
+          info: [["Firmware version", "2.1.0", ""]], color: { channels: [], modes: {} } },
+        { key: "nzxt-2023-rgb-controller", name: "NZXT 2023 RGB Controller", error: null, lcd: false, status: {},
+          info: [["Firmware version", "1.5.0", ""], ["LED 1", "F140 RGB Core", ""], ["LED 2", "F140 RGB Core", ""]],
+          color: { channels: ["led1", "led2", "led3", "sync"], modes: lcModes } },
+      ],
+      failed: [], nvidia: null,
+      openrgb: { enabled: true, connected: true, error: null, devices: [
+        { id: "0:ASUS ROG STRIX Z490-E GAMING", name: "ASUS ROG STRIX Z490-E GAMING", type: "Motherboard", active: st.orgbActive["0:ASUS ROG STRIX Z490-E GAMING"], modes: orgbModes },
+        { id: "1:Kingston Fury DDR4", name: "Kingston Fury DDR4", type: "Dram", active: st.orgbActive["1:Kingston Fury DDR4"], modes: orgbModes },
+      ] },
+      settings: { color: st.settings.color, lcd: st.settings.lcd, openrgb: st.settings.openrgb },
+      presets: Object.keys(st.presets).sort(),
+      system: (() => {
+        const cores = Array.from({ length: 16 }, (_, i) => Math.max(1, Math.min(100, 30 + 25 * Math.sin(s / 7 + i) + 20 * Math.random())));
+        const used = 14.2e9 + 1.5e9 * Math.sin(s / 40);
+        return { hostname: "forge", os: "Linux Mint 22.3", kernel: "6.14.0-37-generic", model: "Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz", threads: 20,
+          cpu_total: +(cores.reduce((a, b) => a + b) / 16).toFixed(1), cpu_cores: cores, freq: { avg: 4380 + Math.round(200 * Math.random()), max: 5050 },
+          mem: { total: 32 * 1024 ** 3, available: 32 * 1024 ** 3 - used, cached: 9.1e9, swap_total: 2 * 1024 ** 3, swap_free: 2 * 1024 ** 3 - 1.1e8 },
+          net: { rx: 2.4e6 * (1 + Math.sin(s / 5)) + 4e4, tx: 1.8e5 * (1 + Math.cos(s / 6)) + 1e4 },
+          disk: { total: 1.0e12, free: 3.86e11 }, load: [cores.length * .27, 3.9, 3.4].map(x => +x.toFixed(2)), uptime: 273600 + Math.round(s),
+          temps: [{ chip: "coretemp", label: "Package id 0", value: +cpu.toFixed(1) }, { chip: "coretemp", label: "Core 0", value: +(cpu - 4).toFixed(1) }, { chip: "nvme", label: "Composite", value: 41.9 }, { chip: "nct6798", label: "SYSTIN", value: 33 }, { chip: "acpitz", label: "temp1", value: 27.8 }],
+          fans: [1, 2, 3].map(n => ({ chip: "nct6798", label: "fan" + n, rpm: channels[1 + n].rpm })) };
+      })(),
+    };
+  }
+  async function call(path, opts = {}) {
+    await new Promise(r => setTimeout(r, 120));
+    const body = opts.body ? JSON.parse(opts.body) : {};
+    if (path === "/api/state") return snapshot();
+    if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
+    else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
+    else if (path === "/api/lcd") (st.settings.lcd[body.device] ||= {})[body.action] = body.value;
+    else if (path === "/api/openrgb") { st.settings.openrgb[body.device] = { mode: body.mode, colors: body.colors, speed: body.speed }; st.orgbActive[body.device] = body.mode; }
+    else if (path === "/api/presets") st.presets[body.name] = {};
+    else if (path === "/api/presets/apply") {}
+    else if (path.startsWith("/api/presets/")) delete st.presets[decodeURIComponent(path.slice(13))];
+    else if (path === "/api/settings" && opts.method === "GET") return { values: clone(st.cfg), defaults: clone(st.cfgBase), overridden: [], meta: { version: "0.1.0", bind: "0.0.0.0", port: 8420, config_file: "/etc/thermalhub/config.json", settings_file: "/var/lib/thermalhub/settings.json", cpu_chips: ["acpitz", "coretemp", "nct6798", "nvme"], cpu_sensor_now: "coretemp/Package id 0", running_as_root: false }, setup: [
+      { id: "coolers", status: "ok", title: "2 liquidctl device(s) connected", detail: "NZXT Kraken 2023, NZXT 2023 RGB Controller" },
+      { id: "mobo", status: "ok", title: "3 motherboard fan header(s) controllable", detail: "1 header(s) have no manual mode on this board." },
+      { id: "cpu", status: "ok", title: "CPU temperature: coretemp/Package id 0" },
+      { id: "nvidia", status: "info", title: "NVIDIA fans are read-only", detail: "NVIDIA only allows fan control as root. Setup can switch ThermalHub to root if you accept that.", fix: "sudo thermalhub-setup --nvidia-control" },
+      { id: "openrgb", status: "ok", title: "OpenRGB connected (2 devices)" },
+      { id: "access", status: "info", title: "Dashboard reachable on your network at port 8420", detail: "For HTTPS, remote access and installing it as an app on every device, use Tailscale: sudo tailscale serve --bg 8420" } ] };
+    else if (path === "/api/settings") { for (const [k, v] of Object.entries(body)) st.cfg[k] = (k === "openrgb" || k === "fallback_curves") ? { ...st.cfg[k], ...v } : v; }
+    else if (path === "/api/settings/reset") st.cfg = clone(st.cfgBase);
+    else if (path === "/api/token/rotate") { st.rev++; return { ok: true, result: { token: "demo-" + Math.random().toString(36).slice(2, 14) } }; }
+    else if (path === "/api/rescan") {}
+
+    st.rev++;
+    return { ok: true, result: body };
+  }
+  return { call };
+})();
+
+/* ------------------------------------------------------------------ api */
+async function api(path, method = "GET", body) {
+  const opts = { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token } };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  if (DEMO) return demo.call(path, opts);
+  const r = await fetch(path, opts);
+  let j = {};
+  try { j = await r.json(); } catch {}
+  if (r.status === 401) { showToken(); throw new Error("Token rejected"); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function toast(msg, bad = false) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.className = ""), 2600);
+}
+function setConn(state, text) { $("#dot").className = "dot " + state; $("#conn").textContent = text; }
+function showToken() { $("#tokenOverlay").classList.add("show"); setTimeout(() => $("#tokenInput").focus(), 50); }
+
+async function apply(path, body, okMsg, btn) {
+  if (btn) btn.disabled = true;
+  try { await api(path, "POST", body); toast(okMsg); await poll(true); }
+  catch (e) { toast(e.message, true); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+/* ------------------------------------------------------------------ polling */
+async function poll(forceControls = false) {
+  try {
+    S = await api("/api/state");
+    if (DEMO) setConn("warn", "Demo");
+    else if (S.reconnecting) setConn("warn", "Reconnecting");
+    else setConn("live", "Live");
+    renderKpis();
+    renderSystem();
+    const keys = S.devices.map(d => d.key).join() + "|" + (S.failed || []).map(f => f.name + f.error).join() + "|" + (S.channels || []).map(c => c.id + c.writable).join() + "|" + (S.openrgb?.connected ? (S.openrgb.devices || []).map(d => d.id + d.modes.length).join() : "off");
+    if (forceControls || S.rev !== lastRev || keys !== lastKeys) {
+      if (forceControls) for (const k in edits) delete edits[k];
+      lastRev = S.rev; lastKeys = keys; renderControls();
+    } else updateReadouts();
+  } catch (e) {
+    if (!DEMO) setConn("bad", "Offline");
+  }
+}
+
+function findStatus(name) {
+  for (const d of S?.devices || []) if (d.status?.[name]) return d.status[name][0];
+  return null;
+}
+
+function renderKpis() {
+  const liquid = findStatus("Liquid temperature"), cpu = S.cpu?.temp;
+  $("#kLiquid").innerHTML = liquid != null ? `${liquid.toFixed(1)}<small>°C</small>` : "–";
+  $("#kCpu").innerHTML = cpu != null ? `${cpu.toFixed(1)}<small>°C</small>` : "–";
+  $("#kCpuSensor").textContent = S.cpu?.sensor || "no sensor";
+  const pr = findStatus("Pump speed"), pd = findStatus("Pump duty"), fr = findStatus("Fan speed"), fd = findStatus("Fan duty");
+  $("#kPump").innerHTML = pr != null ? `${Math.round(pr)}<small>rpm</small>` : "–";
+  $("#kPumpDuty").textContent = pd != null ? `${Math.round(pd)}% duty` : "duty";
+  $("#kFan").innerHTML = fr != null ? `${Math.round(fr)}<small>rpm</small>` : "–";
+  $("#kFanDuty").textContent = fd != null ? `${Math.round(fd)}% duty` : "duty";
+  const now = Date.now();
+  hist.push({ t: now, liquid, cpu });
+  while (hist.length && now - hist[0].t > 600000) hist.shift();
+  drawChart();
+}
+
+
+/* ------------------------------------------------------------------ system */
+const fmtBytes = b => { if (b == null) return "–"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return (b >= 100 || i === 0 ? b.toFixed(0) : b.toFixed(1)) + " " + u[i]; };
+const fmtRate = b => fmtBytes(b) + "/s";
+const fmtUp = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; };
+const heat = p => p > 85 ? "var(--bad)" : p > 60 ? "var(--warn)" : "var(--accent)";
+function tile(label, big, unit, meta, extra) {
+  return el("div", { class: "tile" }, el("div", { class: "lbl" }, label),
+    el("div", { class: "big" }, big, unit ? el("small", {}, unit) : null), extra || null, meta ? el("div", { class: "meta", title: meta }, meta) : null);
+}
+function bar(parts) { return el("div", { class: "bar" }, parts.map(([pct, color]) => el("i", { style: `width:${Math.max(0, Math.min(100, pct))}%;background:${color}` }))); }
+function renderSystem() {
+  const y = S.system;
+  if (!y || !y.hostname) return;
+  $("#sysHost").textContent = y.hostname;
+  $("#sysMeta").replaceChildren(...[y.os, "Linux " + y.kernel, y.uptime != null ? "up " + fmtUp(y.uptime) : null].filter(Boolean).map(t => el("span", {}, t)));
+  const tiles = [];
+  const cores = y.cpu_cores || [];
+  tiles.push(tile("CPU load", y.cpu_total != null ? Math.round(y.cpu_total) : "–", "%",
+    `${y.model}${y.freq ? ` · ${(y.freq.avg / 1000).toFixed(2)} GHz avg, ${(y.freq.max / 1000).toFixed(2)} max` : ""}`,
+    el("div", { class: "cores", title: `${cores.length} threads` }, cores.map(p => el("i", { style: `height:${Math.max(4, p)}%;background:${heat(p)}` })))));
+  if (y.mem) {
+    const m = y.mem, used = m.total - m.available, cache = Math.min(m.cached, m.available);
+    const swapUsed = m.swap_total - m.swap_free;
+    tiles.push(tile("Memory", fmtBytes(used).split(" ")[0], fmtBytes(used).split(" ")[1] + " / " + fmtBytes(m.total),
+      m.swap_total ? `Swap ${fmtBytes(swapUsed)} / ${fmtBytes(m.swap_total)} · cache ${fmtBytes(cache)}` : `cache ${fmtBytes(cache)}`,
+      bar([[used / m.total * 100, heat(used / m.total * 100)], [cache / m.total * 100, "#3a4150"]])));
+  }
+  if (y.net) tiles.push(tile("Network", "↓ " + fmtRate(y.net.rx), "", "↑ " + fmtRate(y.net.tx)));
+  const diskPct = y.disk ? (1 - y.disk.free / y.disk.total) * 100 : null;
+  tiles.push(tile("Load · disk", y.load ? y.load[0].toFixed(2) : "–", y.load ? `${y.load[1].toFixed(2)} · ${y.load[2].toFixed(2)}` : "",
+    y.disk ? `/ ${fmtBytes(y.disk.total - y.disk.free)} of ${fmtBytes(y.disk.total)}` : "",
+    y.disk ? bar([[diskPct, heat(diskPct)]]) : null));
+  $("#sysTiles").replaceChildren(...tiles);
+  const temps = (y.temps || []).map(t => el("li", {}, el("span", { title: t.chip }, `${t.chip} · ${t.label}`), el("b", { style: t.value > 80 ? "color:var(--bad)" : "" }, t.value.toFixed(1) + " °C")));
+  const fans = (y.fans || []).map(f => el("li", {}, el("span", { title: f.chip }, `${f.chip} · ${f.label}`), el("b", {}, f.rpm ? f.rpm + " rpm" : "stopped")));
+  $("#sysSensors").replaceChildren(
+    el("div", {}, el("h3", {}, "Temperature sensors"), el("ul", {}, temps.length ? temps : el("li", {}, el("span", {}, "none exposed")))),
+    el("div", {}, el("h3", {}, "Fan sensors"), el("ul", {}, fans.length ? fans : el("li", {}, el("span", {}, "none exposed — load your board’s sensor driver (e.g. nct6775, it87)")))));
+}
+
+/* ------------------------------------------------------------------ chart */
+function drawChart() {
+  const c = $("#chart"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (!w) return;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  const vals = hist.flatMap(p => [p.liquid, p.cpu]).filter(v => v != null);
+  if (!vals.length) return;
+  let lo = Math.floor(Math.min(...vals) / 5) * 5 - 5, hi = Math.ceil(Math.max(...vals) / 5) * 5 + 5;
+  const L = 34, R = 8, T = 6, B = 18, now = Date.now(), span = 600000;
+  const x = t => L + (w - L - R) * (1 - (now - t) / span), y = v => T + (h - T - B) * (1 - (v - lo) / (hi - lo));
+  g.font = "10px system-ui"; g.fillStyle = "#8a93a0"; g.strokeStyle = "#232830"; g.lineWidth = 1;
+  const step = (hi - lo) > 40 ? 20 : 10;
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    g.beginPath(); g.moveTo(L, y(v) + .5); g.lineTo(w - R, y(v) + .5); g.stroke(); g.fillText(v + "°", 4, y(v) + 3);
+  }
+  for (let m = 0; m <= 10; m += 5) g.fillText(m ? `-${m}m` : "now", x(now - m * 60000) - (m ? 12 : 18), h - 4);
+  for (const [key, color] of [["liquid", "#3fb8e8"], ["cpu", "#ff8a3d"]]) {
+    g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath(); let started = false;
+    for (const p of hist) { if (p[key] == null) { started = false; continue; } const X = x(p.t), Y = y(p[key]); started ? g.lineTo(X, Y) : g.moveTo(X, Y); started = true; }
+    g.stroke();
+  }
+}
+addEventListener("resize", drawChart);
+
+/* ------------------------------------------------------------------ curve editor */
+function curveEditor({ points, domain, floor, color, now, onChange }) {
+  const W = 320, H = 170, L = 30, R = 16, T = 10, B = 24;
+  const [t0, t1] = domain;
+  const X = t => L + (W - L - R) * (t - t0) / (t1 - t0), Y = d => T + (H - T - B) * (1 - d / 100);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("class", "curve");
+  const list = el("div", { class: "pts" });
+  let sel = -1, drag = -1;
+  const mk = (tag, a) => { const e = document.createElementNS(ns, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  function draw() {
+    svg.replaceChildren();
+    const grid = mk("g", { class: "grid" });
+    for (let d = 0; d <= 100; d += 25) { grid.append(mk("line", { x1: L, x2: W - R, y1: Y(d), y2: Y(d) })); const tx = mk("text", { x: 4, y: Y(d) + 3 }); tx.textContent = d + "%"; svg.append(tx); }
+    const tstep = (t1 - t0) > 50 ? 20 : 10;
+    for (let t = Math.ceil(t0 / tstep) * tstep; t <= t1; t += tstep) { grid.append(mk("line", { x1: X(t), x2: X(t), y1: T, y2: H - B })); const tx = mk("text", { x: X(t) - 8, y: H - 8 }); tx.textContent = t + "°"; svg.append(tx); }
+    svg.prepend(grid);
+    if (floor > 0) svg.append(mk("rect", { x: L, y: Y(floor), width: W - L - R, height: Y(0) - Y(floor), fill: "#ff5d6c14" }));
+    if (now != null && now >= t0 && now <= t1) {
+      svg.append(mk("line", { x1: X(now), x2: X(now), y1: T, y2: H - B, stroke: "#e7eaee66", "stroke-dasharray": "3 3" }));
+      const tx = mk("text", { x: Math.min(X(now) + 4, W - R - 34), y: T + 10 }); tx.textContent = `now ${(+now).toFixed(0)}°`; svg.append(tx);
+    }
+    const ext = [[t0, points[0][1]], ...points, [t1, points[points.length - 1][1]]];
+    svg.append(mk("polyline", { points: ext.map(p => `${X(p[0])},${Y(p[1])}`).join(" "), fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linejoin": "round" }));
+    points.forEach((p, i) => {
+      const c = mk("circle", { cx: X(p[0]), cy: Y(p[1]), r: 7, fill: color, class: i === sel ? "sel" : "" });
+      c.addEventListener("pointerdown", e => { drag = sel = i; svg.setPointerCapture(e.pointerId); draw(); e.preventDefault(); });
+      svg.append(c);
+    });
+    list.replaceChildren(...points.map((p, i) => el("span", { class: "p" + (i === sel ? " sel" : ""), onclick: () => { sel = i; draw(); } }, `${p[0]}° → ${p[1]}%`)));
+  }
+  svg.addEventListener("pointermove", e => {
+    if (drag < 0) return;
+    const r = svg.getBoundingClientRect(), sx = W / r.width, sy = H / r.height;
+    let t = Math.round(t0 + ((e.clientX - r.left) * sx - L) / (W - L - R) * (t1 - t0));
+    let d = Math.round((1 - ((e.clientY - r.top) * sy - T) / (H - T - B)) * 100);
+    const lo = drag > 0 ? points[drag - 1][0] + 1 : t0, hi = drag < points.length - 1 ? points[drag + 1][0] - 1 : t1;
+    t = Math.min(hi, Math.max(lo, t)); d = Math.min(100, Math.max(floor, d));
+    points[drag] = [t, d]; draw(); onChange(points);
+  });
+  const end = () => { drag = -1; };
+  svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
+  const add = el("button", { class: "btn sm", onclick: () => {
+    if (points.length >= 10) return toast("10 points max", true);
+    let gi = 0, gap = -1;
+    for (let i = 1; i < points.length; i++) if (points[i][0] - points[i - 1][0] > gap) { gap = points[i][0] - points[i - 1][0]; gi = i; }
+    if (gap < 2) return toast("No room for another point", true);
+    const a = points[gi - 1], b = points[gi];
+    points.splice(gi, 0, [Math.round((a[0] + b[0]) / 2), Math.round((a[1] + b[1]) / 2)]); sel = gi; draw(); onChange(points);
+  } }, "+ Point");
+  const del = el("button", { class: "btn sm", onclick: () => {
+    if (points.length <= 2) return toast("A curve needs 2 points", true);
+    points.splice(sel >= 0 ? sel : points.length - 1, 1); sel = -1; draw(); onChange(points);
+  } }, "− Point");
+  draw();
+  return el("div", {}, svg, list, el("div", { class: "row" }, add, del));
+}
+
+/* ------------------------------------------------------------------ fan / pump channels */
+const MODE_LABEL = { auto: "Auto", fixed: "Fixed", curve: "Curve", hardware: "In-cooler curve" };
+const MODE_NOTE = {
+  auto: "The BIOS or GPU driver controls this fan.",
+  fixed: "Stays at this duty until changed.",
+  curve: "Run by ThermalHub every 2 s. Goes to 100% if the sensor disappears; handed back safely when ThermalHub stops.",
+  hardware: "Stored in the cooler and follows coolant temperature — runs even if ThermalHub stops.",
+};
+const openRows = new Set();
+const srcById = id => (S.sources || []).find(s => s.id === id);
+const isLiquid = id => (id || "").startsWith("liquid:");
+function defaultSource(ch) {
+  const ids = (S.sources || []).map(s => s.id);
+  if (ch.backend === "liquidctl") { const l = "liquid:" + ch.group_id; if (ids.includes(l)) return l; }
+  if (ch.kind === "gpu") {
+    if (ch.id.startsWith("nv:")) { const g = "nv:" + ch.id.split(":")[1]; if (ids.includes(g)) return g; }
+    const amd = (S.sources || []).find(s => s.kind === "gpu" && /junction|edge/i.test(s.label)); if (amd) return amd.id;
+  }
+  return ids.includes("cpu") ? "cpu" : ids[0];
+}
+function defaultPoints(ch, mode, source) {
+  if (mode === "hardware") return structuredClone(DEFAULT_CURVES[`${ch.kind === "pump" ? "pump" : "fan"}/liquid`]);
+  if (isLiquid(source)) return ch.kind === "pump" ? [[25, 60], [35, 75], [45, 100]] : [[25, 30], [32, 45], [38, 70], [45, 100]];
+  if (ch.kind === "gpu") return [[40, 30], [55, 40], [65, 60], [75, 80], [85, 100]];
+  return structuredClone(DEFAULT_CURVES["fan/cpu"]);
+}
+function editState(ch) {
+  const s = ch.setting || {};
+  return edits[ch.id] ||= {
+    mode: s.mode || ch.modes[0],
+    duty: s.mode === "fixed" ? s.duty : Math.max(ch.floor, ch.kind === "pump" ? 75 : 50),
+    source: s.source || defaultSource(ch),
+    curves: {},
+    seed: s,
+  };
+}
+function curvePoints(ch, e) {
+  const key = e.mode === "hardware" ? "hardware" : "curve:" + e.source;
+  if (!e.curves[key]) {
+    const s = e.seed;
+    e.curves[key] = (s.mode === e.mode && (e.mode === "hardware" || s.source === e.source) && s.points) ? structuredClone(s.points) : defaultPoints(ch, e.mode, e.source);
+  }
+  return e.curves[key];
+}
+
+function channelEditor(ch, rerender) {
+  const e = editState(ch);
+  const box = el("div");
+  if (ch.modes.length > 1) box.append(el("div", { class: "seg" }, ch.modes.map(m => el("button", { class: e.mode === m ? "on" : "", onclick: () => { e.mode = m; rerender(); } }, MODE_LABEL[m] || m))));
+  if (e.mode === "fixed") {
+    const num = el("span", { class: "num" }, Math.max(ch.floor, e.duty) + "%");
+    box.append(el("div", { class: "row" }, el("label", {}, "Duty"),
+      el("input", { type: "range", min: ch.floor, max: ch.hw_max || 100, value: Math.max(ch.floor, e.duty), oninput: ev => { e.duty = +ev.target.value; num.textContent = e.duty + "%"; } }), num));
+  } else if (e.mode === "curve" || e.mode === "hardware") {
+    if (e.mode === "curve") box.append(el("div", { class: "row" }, el("label", {}, "Follows"),
+      el("select", { onchange: ev => { e.source = ev.target.value; rerender(); } },
+        (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === e.source }, `${s.label}${s.value != null ? ` — ${(+s.value).toFixed(0)}°` : ""}`)))));
+    const liquid = e.mode === "hardware" || isLiquid(e.source);
+    const domain = liquid ? [20, 60] : [20, 100];
+    const pts = curvePoints(ch, e);
+    for (const p of pts) { p[0] = Math.min(domain[1], Math.max(domain[0], p[0])); p[1] = Math.max(ch.floor, p[1]); }
+    const now = e.mode === "curve" ? srcById(e.source)?.value : srcById("liquid:" + ch.group_id)?.value;
+    box.append(curveEditor({ points: pts, domain, floor: ch.floor, color: liquid ? "#3fb8e8" : (ch.kind === "gpu" ? "#3ddc97" : "#ff8a3d"), now, onChange: () => {} }));
+  }
+  const btn = el("button", { class: "btn primary", disabled: !ch.writable && e.mode !== "auto", onclick: ev => {
+    const body = { id: ch.id, mode: e.mode };
+    if (e.mode === "fixed") body.duty = Math.max(ch.floor, e.duty);
+    if (e.mode === "curve") { body.source = e.source; body.points = curvePoints(ch, e); }
+    if (e.mode === "hardware") body.points = curvePoints(ch, e);
+    delete edits[ch.id];
+    apply("/api/channel", body, `${ch.label}: ${MODE_LABEL[e.mode].toLowerCase()}`, ev.target);
+  } }, "Apply");
+  box.append(el("div", { class: "actions" }, el("span", { class: "note" }, ch.note ? ch.note : `${MODE_NOTE[e.mode]}${e.mode !== "auto" ? ` Min ${ch.floor}%.` : ""}`), btn));
+  return box;
+}
+
+function readout(ch) {
+  return el("div", { class: "read", "data-read": ch.id },
+    el("div", {}, el("b", {}, ch.rpm != null ? Math.round(ch.rpm) : "–"), el("span", {}, "rpm")),
+    el("div", {}, el("b", {}, ch.duty != null ? Math.round(ch.duty) + "%" : "–"), el("span", {}, "duty")));
+}
+
+// AIO channels (pump, radiator fans): one prominent card each
+function channelCard(ch) {
+  const card = el("div", { class: "card" });
+  const rerender = () => card.replaceWith(channelCard(S.channels.find(c => c.id === ch.id) || ch));
+  card.append(el("h2", {}, ch.label, el("span", { class: "tag" }, ch.group)), readout(ch), channelEditor(ch, rerender));
+  return card;
+}
+
+// Motherboard headers / GPU fans: one card per group, compact rows that expand into the editor
+function groupCard(chs) {
+  const g = chs[0];
+  const card = el("div", { class: "card" });
+  const rerender = () => { const fresh = S.channels.filter(c => c.group_id === g.group_id); card.replaceWith(groupCard(fresh.length ? fresh : chs)); };
+  const desc = g.kind === "gpu" ? "GPU fans. Auto leaves them to the driver." : "Case fans on motherboard headers. Auto leaves them to the BIOS.";
+  card.append(el("h2", {}, g.group, el("span", { class: "tag" }, `${chs.length} fan${chs.length > 1 ? "s" : ""}`)), el("p", { class: "desc" }, desc));
+  const list = el("div", { class: "fanlist" });
+  for (const ch of chs) {
+    const open = openRows.has(ch.id);
+    const mode = ch.setting?.mode || "auto";
+    const src = ch.setting?.mode === "curve" ? srcById(ch.setting.source) : null;
+    list.append(el("button", { class: "fanrow" + (open ? " open" : ""), "aria-expanded": String(open), onclick: () => { open ? openRows.delete(ch.id) : openRows.add(ch.id); rerender(); } },
+      el("span", { class: "fl" }, ch.label, ch.writable ? null : el("small", {}, " read-only")),
+      el("span", { class: "fv", "data-rpm": ch.id }, ch.rpm != null ? (ch.rpm ? ch.rpm + " rpm" : "stopped") : "–"),
+      el("span", { class: "fv", "data-duty": ch.id }, ch.duty != null ? Math.round(ch.duty) + "%" : "–"),
+      el("span", { class: "badge m-" + mode, title: src ? src.label : "" }, MODE_LABEL[mode] + (src ? " · " + src.label.split(" · ")[0] : "")),
+      el("span", { class: "chev" }, open ? "▴" : "▾")));
+    if (open) list.append(el("div", { class: "fanedit" }, channelEditor(ch, rerender)));
+  }
+  card.append(list);
+  return card;
+}
+
+function updateReadouts() {
+  for (const ch of S.channels || []) {
+    const r = document.querySelector(`[data-read="${CSS.escape(ch.id)}"]`);
+    if (r) r.replaceWith(readout(ch));
+    const rp = document.querySelector(`[data-rpm="${CSS.escape(ch.id)}"]`);
+    if (rp) rp.textContent = ch.rpm != null ? (ch.rpm ? ch.rpm + " rpm" : "stopped") : "–";
+    const du = document.querySelector(`[data-duty="${CSS.escape(ch.id)}"]`);
+    if (du) du.textContent = ch.duty != null ? Math.round(ch.duty) + "%" : "–";
+  }
+}
+
+/* ------------------------------------------------------------------ OpenRGB */
+function openrgbCard() {
+  const o = S.openrgb;
+  const card = el("div", { class: "card" });
+  card.append(el("h2", {}, "Other RGB", el("span", { class: "tag" }, "OpenRGB")));
+  if (!o.connected) {
+    card.append(el("p", { class: "desc" }, "Motherboard, RAM, GPU and peripheral lighting through OpenRGB."),
+      el("div", { class: "err", style: "color:var(--muted)" }, o.error || "Not connected"),
+      el("p", { class: "desc", style: "margin-top:8px" }, "In OpenRGB open the ", el("b", {}, "SDK Server"), " tab (top bar, next to Devices and Settings) and press ", el("b", {}, "Start Server"), ", or launch it with ", el("code", {}, "openrgb --startminimized --server"), ". ThermalHub reconnects within 30 s."));
+    return card;
+  }
+  if (!o.devices.length) { card.append(el("p", { class: "desc" }, "OpenRGB is connected but lists no devices (NZXT devices are controlled above).")); return card; }
+  const e = edits["orgb"] ||= { dev: o.devices[0].id, per: {} };
+  if (!o.devices.some(d => d.id === e.dev)) e.dev = o.devices[0].id;
+  const dev = o.devices.find(d => d.id === e.dev);
+  const saved = S.settings.openrgb?.[dev.id] || {};
+  const pe = e.per[dev.id] ||= { mode: saved.mode || dev.active || dev.modes[0]?.name, colors: saved.colors?.length ? [...saved.colors] : ["#8b7bff"], speed: saved.speed ?? 50 };
+  const mode = dev.modes.find(m => m.name === pe.mode) || dev.modes[0];
+  const rerender = () => card.replaceWith(openrgbCard());
+  const ncol = mode.mode_colors ? Math.min(8, Math.max(mode.colors_min || 1, Math.min(pe.colors.length, mode.colors_max || 1))) : (mode.per_led ? 1 : 0);
+  while (pe.colors.length < ncol) pe.colors.push(SWATCHES[pe.colors.length % SWATCHES.length]);
+  card.append(el("p", { class: "desc" }, `${o.devices.length} device${o.devices.length > 1 ? "s" : ""} via OpenRGB.`),
+    el("div", { class: "row" }, el("label", {}, "Device"), el("select", { onchange: ev => { e.dev = ev.target.value; rerender(); } }, o.devices.map(d => el("option", { value: d.id, selected: d.id === e.dev }, `${d.name} (${d.type})`)))),
+    el("div", { class: "row" }, el("label", {}, "Mode"), el("select", { onchange: ev => { pe.mode = ev.target.value; rerender(); } }, dev.modes.map(m => el("option", { value: m.name, selected: m.name === mode.name }, m.name)))));
+  if (ncol) {
+    const canAdd = mode.mode_colors && pe.colors.length < Math.min(8, mode.colors_max || 1);
+    card.append(el("div", { class: "row" }, el("label", {}, ncol > 1 ? "Colors" : "Color"), el("div", { class: "colors" },
+      pe.colors.slice(0, ncol).map((c, i) => el("input", { type: "color", value: c, oninput: ev => { pe.colors[i] = ev.target.value; } })),
+      canAdd ? el("button", { class: "btn sm", onclick: () => { pe.colors.push(SWATCHES[pe.colors.length % SWATCHES.length]); rerender(); } }, "+") : null,
+      ncol > Math.max(1, mode.colors_min || 1) ? el("button", { class: "btn sm", onclick: () => { pe.colors.splice(ncol - 1); rerender(); } }, "−") : null)),
+      el("div", { class: "row" }, el("label", {}, ""), el("div", { class: "swatches" }, SWATCHES.map(s => el("button", { style: `background:${s}`, title: s, onclick: () => { pe.colors[0] = s; rerender(); } })))));
+  }
+  if (mode.has_speed) {
+    const num = el("span", { class: "num" }, pe.speed + "%");
+    card.append(el("div", { class: "row" }, el("label", {}, "Speed"), el("input", { type: "range", min: 0, max: 100, value: pe.speed, oninput: ev => { pe.speed = +ev.target.value; num.textContent = pe.speed + "%"; } }), num));
+  }
+  card.append(el("div", { class: "actions" }, el("span", { class: "note" }, dev.active ? `Now: ${dev.active}` : ""),
+    el("button", { class: "btn primary", onclick: ev => apply("/api/openrgb", { device: dev.id, mode: mode.name, colors: pe.colors.slice(0, ncol), speed: mode.has_speed ? pe.speed : null }, `${dev.name}: ${mode.name}`, ev.target) }, "Apply")));
+  return card;
+}
+
+/* ------------------------------------------------------------------ lighting & screen */
+const SWATCHES = ["#ffffff", "#ff2d2d", "#ff8a3d", "#ffd23f", "#3ddc97", "#3fb8e8", "#3a5bff", "#8b7bff", "#ff4fd8"];
+const ANIMATED = m => !["off", "fixed", "super-fixed"].includes(m);
+
+function lightCard(dev) {
+  const id = dev.key + "/light";
+  const saved = S.settings.color?.[dev.key] || {};
+  const lastCh = Object.keys(saved).pop();
+  const chans = dev.color.channels;
+  const order = ["sync", ...chans.filter(c => c !== "sync")].filter(c => chans.includes(c));
+  const e = edits[id] ||= (() => {
+    const ch = lastCh || order[0], cfg = saved[ch] || {};
+    return { ch, mode: cfg.mode || "fixed", colors: cfg.colors?.length ? [...cfg.colors] : ["#8b7bff"], speed: cfg.speed || "normal", direction: cfg.direction || "forward" };
+  })();
+  const card = el("div", { class: "card" });
+  const rerender = () => card.replaceWith(lightCard(dev));
+  const [mn, mxRaw] = dev.color.modes[e.mode] || [1, 1];
+  const mx = Math.min(mxRaw, 8);
+  while (e.colors.length < Math.max(mn, mx ? 1 : 0)) e.colors.push(SWATCHES[e.colors.length % SWATCHES.length]);
+  if (e.colors.length > mx) e.colors.length = mx;
+  const label = c => c === "sync" ? "All" : c.replace(/^led/, "Ch ");
+  const colorRow = el("div", { class: "colors" },
+    e.colors.map((c, i) => el("input", { type: "color", value: c, oninput: ev => { e.colors[i] = ev.target.value; } })),
+    mx > e.colors.length ? el("button", { class: "btn sm", onclick: () => { e.colors.push(SWATCHES[e.colors.length % SWATCHES.length]); rerender(); } }, "+") : null,
+    e.colors.length > Math.max(mn, 1) ? el("button", { class: "btn sm", onclick: () => { e.colors.pop(); rerender(); } }, "−") : null);
+  card.append(...[
+    el("h2", {}, "Lighting", el("span", { class: "tag" }, dev.name)),
+    el("p", { class: "desc" }, "“All” sets every channel at once; a single channel overrides it."),
+    el("div", { class: "seg" }, order.map(c => el("button", { class: e.ch === c ? "on" : "", onclick: () => { e.ch = c; rerender(); } }, label(c)))),
+    el("div", { class: "row" }, el("label", {}, "Effect"),
+      el("select", { onchange: ev => { e.mode = ev.target.value; rerender(); } },
+        Object.keys(dev.color.modes).map(m => el("option", { value: m, selected: m === e.mode }, prettyMode(m))))),
+    mx ? el("div", { class: "row" }, el("label", {}, mx > 1 ? "Colors" : "Color"), colorRow) : null,
+    mx ? el("div", { class: "row" }, el("label", {}, ""), el("div", { class: "swatches" }, SWATCHES.map(s => el("button", { style: `background:${s}`, title: s, onclick: () => { e.colors[0] = s; rerender(); } })))) : null,
+    ANIMATED(e.mode) ? el("div", { class: "row" }, el("label", {}, "Speed"),
+      el("select", { onchange: ev => (e.speed = ev.target.value) }, ["slowest", "slower", "normal", "faster", "fastest"].map(s => el("option", { value: s, selected: s === e.speed }, cap(s)))),
+      el("select", { onchange: ev => (e.direction = ev.target.value) }, ["forward", "backward"].map(s => el("option", { value: s, selected: s === e.direction }, cap(s))))) : null,
+    el("div", { class: "actions" },
+      el("button", { class: "btn", onclick: ev => apply("/api/color", { device: dev.key, channel: e.ch, mode: "off", colors: [] }, "Lights off", ev.target) }, "Off"),
+      el("button", { class: "btn primary", onclick: ev => { const p = { device: dev.key, channel: e.ch, mode: e.mode, colors: e.colors.slice(0, mx), speed: e.speed, direction: e.direction }; delete edits[id]; apply("/api/color", p, "Lighting updated", ev.target); } }, "Apply"))].filter(Boolean));
+  return card;
+}
+
+function lcdCard(dev) {
+  const cur = S.settings.lcd?.[dev.key] || {};
+  const memKey = "thermalhub.lcdBright." + dev.key;
+  const bright = cur.brightness ?? 50;
+  const isOn = bright > 0;
+  const remembered = +(store.get(memKey) || 0) || 60;
+  const shown = isOn ? bright : remembered;
+  const num = el("span", { class: "num" }, isOn ? bright + "%" : "off");
+  let t;
+  const setBright = (v, msg, btn) => { if (v > 0) store.set(memKey, v); return apply("/api/lcd", { device: dev.key, action: "brightness", value: v }, msg, btn); };
+  const toggle = el("button", { class: "switch" + (isOn ? " on" : ""), role: "switch", "aria-checked": String(isOn), "aria-label": "Screen on/off",
+    onclick: ev => isOn ? setBright(0, "Screen off", ev.currentTarget) : setBright(remembered, "Screen on", ev.currentTarget) }, el("i"));
+  return el("div", { class: "card" },
+    el("h2", {}, "Pump screen", el("span", { class: "tag" }, dev.name), el("span", { style: "margin-left:auto" }, toggle)),
+    el("p", { class: "desc" }, isOn ? "Showing coolant temperature." : "Screen is off (brightness 0). Pump and fans are unaffected."),
+    el("div", { class: "row" }, el("label", {}, "Brightness"),
+      el("input", { type: "range", min: 5, max: 100, value: shown, oninput: ev => {
+        num.textContent = ev.target.value + "%"; clearTimeout(t);
+        t = setTimeout(() => setBright(+ev.target.value, "Brightness set"), 350);
+      } }), num),
+    el("div", { class: "row" }, el("label", {}, "Rotation"),
+      el("div", { class: "seg", style: "flex:1;margin:0" }, [0, 90, 180, 270].map(o => el("button", { class: (cur.orientation ?? 0) === o ? "on" : "", onclick: ev => apply("/api/lcd", { device: dev.key, action: "orientation", value: o }, `Rotated ${o}°`, ev.target) }, o + "°")))),
+    el("div", { class: "actions" }, el("span", { class: "note" }, "Use if the screen shows something else, e.g. after NZXT CAM."),
+      el("button", { class: "btn sm", onclick: ev => apply("/api/lcd", { device: dev.key, action: "screen", value: "liquid" }, "Liquid temperature screen restored", ev.target) }, "Reset display")));
+}
+
+function renderControls() {
+  const box = $("#controls"); box.replaceChildren();
+  const chans = S.channels || [];
+  for (const ch of chans.filter(c => c.backend === "liquidctl")) box.append(channelCard(ch));
+  for (const dev of S.devices) {
+    if (dev.color?.channels?.length) box.append(lightCard(dev));
+    if (dev.lcd) box.append(lcdCard(dev));
+  }
+  const groups = new Map();
+  for (const ch of chans.filter(c => c.backend !== "liquidctl")) { if (!groups.has(ch.group_id)) groups.set(ch.group_id, []); groups.get(ch.group_id).push(ch); }
+  for (const g of groups.values()) box.append(groupCard(g));
+  if (!groups.size) box.append(el("div", { class: "card" }, el("h2", {}, "Case & GPU fans"),
+    el("p", { class: "desc" }, "No motherboard or GPU fan controls found. Run ", el("code", {}, "sudo thermalhub-setup"), " on the PC: it detects and loads your board's fan-controller driver."),
+    S.nvidia ? el("p", { class: "desc" }, "NVIDIA: " + S.nvidia) : null));
+  if (S.openrgb?.enabled) box.append(openrgbCard());
+  for (const f of S.failed || []) box.append(el("div", { class: "card", style: "border-color:#ff5d6c88" },
+    el("h2", {}, "Not connected", el("span", { class: "tag" }, f.name)),
+    el("p", { class: "desc" }, "ThermalHub saw this device but could not open it, so its controls are hidden."),
+    el("div", { class: "err" }, f.error),
+    el("p", { class: "desc", style: "margin-top:8px" }, "On the PC run: sudo -u thermalhub thermalhub --diagnose")));
+  // presets
+  $("#presetList").replaceChildren(...(S.presets.length ? S.presets.map(n => el("div", { class: "preset" }, el("span", {}, n),
+    el("button", { class: "btn sm primary", onclick: async ev => { ev.target.disabled = true; try { const r = await api("/api/presets/apply", "POST", { name: n }); toast(r.result?.errors?.length ? "Applied with errors: " + r.result.errors.join("; ") : `“${n}” applied`, !!r.result?.errors?.length); await poll(true); } catch (e) { toast(e.message, true); } ev.target.disabled = false; } }, "Apply"),
+    el("button", { class: "btn sm danger", title: "Delete", onclick: async ev => { const b = ev.currentTarget; if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Delete?"; setTimeout(() => { delete b.dataset.armed; b.textContent = "✕"; }, 3000); return; } try { await api("/api/presets/" + encodeURIComponent(n), "DELETE"); await poll(true); } catch (e) { toast(e.message, true); } } }, "✕")))
+    : [el("div", { class: "empty" }, "No presets yet.")]));
+  // devices
+  $("#devInfo").replaceChildren(...S.devices.map(d => el("div", { style: "margin-bottom:10px" },
+    el("div", {}, el("b", {}, d.name)),
+    el("ul", { class: "info" }, d.info.map(([k, v, u]) => el("li", {}, k, el("b", {}, `${v}${u ? " " + u : ""}`)))),
+    d.error ? el("div", { class: "err" }, d.error) : null)));
+}
+
+/* ------------------------------------------------------------------ settings panel */
+let SET = null, draft = null;
+const clone = o => JSON.parse(JSON.stringify(o));
+const STATUS_ICON = { ok: "✓", warn: "!", error: "✕", info: "i" };
+async function openSettings() {
+  $("#settingsOverlay").classList.add("show");
+  $("#settingsBody").replaceChildren(el("div", { class: "empty" }, "Loading…"));
+  try { SET = await api("/api/settings"); draft = clone(SET.values); renderSettings(); }
+  catch (e) { $("#settingsBody").replaceChildren(el("div", { class: "err" }, e.message)); }
+}
+function closeSettings() { $("#settingsOverlay").classList.remove("show"); }
+function dirtyKeys() { return Object.keys(draft).filter(k => JSON.stringify(draft[k]) !== JSON.stringify(SET.values[k])); }
+function updateSaveBar() {
+  const n = dirtyKeys().length;
+  $("#setSave").disabled = !n;
+  $("#setDirty").textContent = n ? `${n} unsaved change${n > 1 ? "s" : ""}` : "All changes saved";
+}
+function copyBtn(text) {
+  return el("button", { class: "btn sm", onclick: async ev => { try { await navigator.clipboard.writeText(text); ev.target.textContent = "Copied"; } catch { ev.target.textContent = "Select & copy"; } setTimeout(() => (ev.target.textContent = "Copy"), 1500); } }, "Copy");
+}
+function sec(title, desc, ...kids) { return el("section", { class: "sset" }, el("h3", {}, title), desc ? el("p", { class: "desc" }, desc) : null, ...kids); }
+function slider(label, key, lo, hi, unit, hint) {
+  const num = el("span", { class: "num" }, draft[key] + unit);
+  const warn = el("div", { class: "hint" });
+  const check = () => { warn.textContent = hint ? hint(draft[key]) || "" : ""; };
+  check();
+  return el("div", {}, el("div", { class: "row" }, el("label", {}, label),
+    el("input", { type: "range", min: lo, max: hi, value: draft[key], oninput: ev => { draft[key] = +ev.target.value; num.textContent = draft[key] + unit; check(); updateSaveBar(); } }), num), warn);
+}
+function toggle(label, get, set, sub) {
+  const b = el("button", { class: "switch" + (get() ? " on" : ""), role: "switch", "aria-checked": String(get()), "aria-label": label,
+    onclick: () => { set(!get()); b.classList.toggle("on", get()); b.setAttribute("aria-checked", String(get())); updateSaveBar(); } }, el("i"));
+  return el("div", { class: "row trow" }, el("div", { class: "tl" }, el("div", {}, label), sub ? el("div", { class: "hint" }, sub) : null), b);
+}
+function renderSettings() {
+  const m = SET.meta, body = $("#settingsBody");
+  const checks = el("ul", { class: "checks" }, SET.setup.map(c => el("li", { class: "chk s-" + c.status },
+    el("span", { class: "ci" }, STATUS_ICON[c.status]),
+    el("div", { class: "cb" }, el("div", { class: "ct" }, c.title), c.detail ? el("div", { class: "hint" }, c.detail) : null,
+      c.fix ? el("div", { class: "fix" }, el("code", {}, c.fix), copyBtn(c.fix)) : null))));
+  const allOk = SET.setup.every(c => c.status === "ok" || c.status === "info");
+  body.replaceChildren(
+    sec("Setup", allOk ? "Everything ThermalHub needs is in place." : "Run the command shown on the PC to fix an item, then press Rescan.", checks,
+      el("div", { class: "actions" }, el("span", { class: "note" }, `thermalhub ${m.version}`),
+        el("button", { class: "btn", onclick: async ev => { ev.target.disabled = true; try { await api("/api/rescan", "POST", {}); toast("Hardware rescanned"); await new Promise(r => setTimeout(r, 1500)); SET = await api("/api/settings"); renderSettings(); await poll(true); } catch (e) { toast(e.message, true); } ev.target.disabled = false; } }, "Rescan hardware"))),
+    sec("Safety limits", "No fan, curve or preset can go below these. They apply immediately to every channel.",
+      slider("Pump minimum", "pump_min_duty", 20, 100, "%", v => v < 50 ? "Below 50% risks poor flow under load. NZXT pumps are designed to run continuously." : ""),
+      slider("AIO fans", "fan_min_duty", 0, 100, "%", v => v < 15 ? "Low floors can stop fans entirely on some models." : ""),
+      slider("Case fans", "case_fan_min_duty", 0, 100, "%", v => v < 15 ? "Some fans stop below ~20%; make sure that's intended." : ""),
+      slider("GPU fans", "gpu_fan_min_duty", 0, 100, "%"),
+      slider("When ThermalHub stops", "release_duty", 30, 100, "%", () => "Fixed duty left on AIO fans that have no in-cooler curve, if ThermalHub stops while they run a ThermalHub curve.")),
+    sec("In-cooler fallback curves", "Stored in the cooler: used by default and whenever ThermalHub stops while a pump or AIO fan runs a ThermalHub curve. Follows coolant temperature.",
+      el("div", { class: "fbgrid" },
+        el("div", {}, el("div", { class: "row" }, el("label", {}, "Pump")), curveEditor({ points: draft.fallback_curves.pump, domain: [20, 60], floor: draft.pump_min_duty, color: "#3fb8e8", onChange: updateSaveBar })),
+        el("div", {}, el("div", { class: "row" }, el("label", {}, "AIO fans")), curveEditor({ points: draft.fallback_curves.fan, domain: [20, 60], floor: draft.fan_min_duty, color: "#3fb8e8", onChange: updateSaveBar })))),
+    sec("Sensors & hardware", null,
+      el("div", { class: "row" }, el("label", {}, "CPU sensor"), el("select", { onchange: ev => { draft.cpu_sensor = ev.target.value; updateSaveBar(); } },
+        ["auto", ...m.cpu_chips].map(c => el("option", { value: c, selected: c === draft.cpu_sensor }, c === "auto" ? `Automatic (now ${m.cpu_sensor_now || "none"})` : c)))),
+      el("div", { class: "row" }, el("label", {}, "Update every"), el("select", { onchange: ev => { draft.poll_interval = +ev.target.value; updateSaveBar(); } },
+        [1, 2, 3, 5, 10].map(v => el("option", { value: v, selected: v === +draft.poll_interval }, v + " s")))),
+      toggle("Motherboard & AMD GPU fans", () => draft.hwmon, v => (draft.hwmon = v), "Off hands every header back to the BIOS."),
+      toggle("NVIDIA GPU", () => draft.nvidia, v => (draft.nvidia = v), m.running_as_root ? "Bridge runs as root: fan control available." : "Read-only unless set up with: sudo thermalhub-setup --nvidia-control")),
+    sec("OpenRGB", "Lighting for motherboard, RAM, GPU and peripherals through OpenRGB's SDK server.",
+      toggle("Use OpenRGB", () => draft.openrgb.enabled, v => (draft.openrgb.enabled = v)),
+      el("div", { class: "row" }, el("label", {}, "Host"), el("input", { type: "text", value: draft.openrgb.host, oninput: ev => { draft.openrgb.host = ev.target.value.trim(); updateSaveBar(); } }),
+        el("input", { type: "text", inputmode: "numeric", style: "max-width:90px", value: draft.openrgb.port, "aria-label": "Port", oninput: ev => { draft.openrgb.port = +ev.target.value || ev.target.value; updateSaveBar(); } })),
+      el("div", { class: "row" }, el("label", {}, "Hide"), el("input", { type: "text", value: draft.openrgb.exclude.join(", "), placeholder: "NZXT", oninput: ev => { draft.openrgb.exclude = ev.target.value.split(",").map(x => x.trim()).filter(Boolean); updateSaveBar(); } })),
+      el("p", { class: "hint" }, "Devices whose name or vendor contains these words are hidden. Keep NZXT here: ThermalHub already controls those, and two programs writing to one controller collide.")),
+    sec("Access", null,
+      el("ul", { class: "info" },
+        el("li", {}, "Bridge address", el("b", {}, `${m.bind}:${m.port}`)),
+        el("li", {}, "This device", el("b", {}, window.isSecureContext ? "Secure (HTTPS) — can install as app" : "Plain HTTP — use Tailscale to install as app")),
+        el("li", {}, "Settings file", el("b", {}, m.settings_file))),
+      el("p", { class: "hint" }, "Address and port are set in ", el("code", {}, m.config_file || "/etc/thermalhub/config.json"), " so a typo here can't lock you out."),
+      el("div", { class: "actions" },
+        el("button", { class: "btn sm", onclick: showToken }, "Enter token"),
+        el("button", { class: "btn sm danger", onclick: async ev => {
+          const b = ev.currentTarget;
+          if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Other devices will need the new token — confirm"; setTimeout(() => { delete b.dataset.armed; b.textContent = "New token"; }, 4000); return; }
+          try { const r = await api("/api/token/rotate", "POST", {}); token = r.result.token; store.set("thermalhub.token", token);
+            b.replaceWith(el("div", { class: "fix" }, el("code", {}, token), copyBtn(token))); toast("New token saved on this device"); } catch (e) { toast(e.message, true); }
+        } }, "New token"))),
+  );
+  updateSaveBar();
+}
+async function saveSettings(ev) {
+  const patch = {};
+  for (const k of dirtyKeys()) patch[k] = draft[k];
+  ev.target.disabled = true;
+  try { await api("/api/settings", "POST", patch); SET = await api("/api/settings"); draft = clone(SET.values); renderSettings(); toast("Settings saved"); await poll(true); }
+  catch (e) { toast(e.message, true); updateSaveBar(); }
+}
+async function resetSettings(ev) {
+  const b = ev.currentTarget;
+  if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Reset all — confirm"; setTimeout(() => { delete b.dataset.armed; b.textContent = "Reset to defaults"; }, 3000); return; }
+  try { await api("/api/settings/reset", "POST", {}); SET = await api("/api/settings"); draft = clone(SET.values); renderSettings(); toast("Settings reset"); await poll(true); }
+  catch (e) { toast(e.message, true); }
+  delete b.dataset.armed; b.textContent = "Reset to defaults";
+}
+
+/* ------------------------------------------------------------------ boot */
+$("#tokenSave").onclick = () => { token = $("#tokenInput").value.trim(); store.set("thermalhub.token", token); $("#tokenOverlay").classList.remove("show"); poll(true); };
+$("#tokenInput").addEventListener("keydown", e => e.key === "Enter" && $("#tokenSave").click());
+$("#tokenBtn").onclick = showToken;
+$("#gearBtn").onclick = openSettings;
+$("#setClose").onclick = closeSettings;
+$("#setSave").onclick = saveSettings;
+$("#setReset").onclick = resetSettings;
+$("#settingsOverlay").addEventListener("click", e => { if (e.target.id === "settingsOverlay") closeSettings(); });
+addEventListener("keydown", e => { if (e.key === "Escape") closeSettings(); });
+$("#reconnect").onclick = ev => apply("/api/reconnect", {}, "Reconnecting devices…", ev.target);
+$("#presetSave").onclick = async ev => {
+  const name = $("#presetName").value.trim(); if (!name) return toast("Give the preset a name", true);
+  await apply("/api/presets", { name }, `Saved “${name}”`, ev.target); $("#presetName").value = "";
+};
+
+(async function boot() {
+  const m = location.hash.match(/token=([^&]+)/);
+  if (m) { token = decodeURIComponent(m[1]); store.set("thermalhub.token", token); history.replaceState(null, "", location.pathname + location.search); }
+  $("#host").textContent = location.host || "local file";
+  try {
+    if (/[?&]demo\b/.test(location.search)) throw 0;
+    const r = await fetch("api/health", { cache: "no-store" });
+    const j = await r.json(); if (!j.ok) throw 0;
+  } catch { DEMO = true; $("#demoBanner").style.display = "block"; $("#host").textContent = "demo"; }
+  if (!DEMO && !token) showToken();
+  if (!DEMO && "serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+  await poll(true);
+  setInterval(poll, 2000);
+})();
+</script>
+</body>
+</html>

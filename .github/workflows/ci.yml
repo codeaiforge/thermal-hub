@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Python (ruff)
+        run: |
+          pip install "ruff==0.16.*"
+          ruff check .
+          ruff format --check .
+      - name: Shell (shellcheck)
+        run: >
+          shellcheck -S warning install.sh uninstall.sh scripts/*.sh packaging/scripts/*.sh
+          packaging/helpers/*.sh packaging/bin/thermalhub packaging/systemd/thermalhub.sleep
+      - name: Dashboard JavaScript
+        run: python scripts/check-web.py
+
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install pytest pyyaml
+      - run: pytest
+
+  packages:
+    name: Packages
+    needs: [lint, test]
+    uses: ./.github/workflows/packages.yml

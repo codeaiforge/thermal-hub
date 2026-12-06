@@ -1,0 +1,45 @@
+"""Minimal stand-in for openrgb-python: a motherboard, a RAM kit and an NZXT device."""
+
+from . import utils
+from .utils import DeviceType, ModeData
+from .utils import ModeFlags as F
+
+LOG = []
+
+
+class _Meta:
+    def __init__(self, vendor):
+        self.vendor = vendor
+
+
+class Device:
+    def __init__(self, name, typ, vendor):
+        self.name, self.type, self.metadata, self.active_mode = name, typ, _Meta(vendor), 0
+        self.modes = [
+            ModeData("Direct", F.HAS_PER_LED_COLOR),
+            ModeData("Static", F.HAS_MODE_SPECIFIC_COLOR, 1, 1),
+            ModeData("Breathing", F.HAS_SPEED | F.HAS_MODE_SPECIFIC_COLOR, 1, 2, 0, 4, 0),
+            ModeData("Rainbow", F.HAS_SPEED, speed_min=0, speed_max=4, speed=0),
+        ]
+
+    def set_mode(self, mode):
+        LOG.append(("mode", self.name, mode.name, [(c.red, c.green, c.blue) for c in mode.colors or []], mode.speed))
+        self.active_mode = [m.name for m in self.modes].index(mode.name)
+
+    def set_color(self, color):
+        LOG.append(("color", self.name, (color.red, color.green, color.blue)))
+
+
+class OpenRGBClient:
+    def __init__(self, host, port, name):
+        self.devices = [
+            Device("ASUS ROG STRIX Z490-E", DeviceType.MOTHERBOARD, "ASUS"),
+            Device("Kingston Fury DDR4", DeviceType.DRAM, "Kingston"),
+            Device("NZXT Kraken 2023", DeviceType.MOTHERBOARD, "NZXT"),
+        ]
+
+    def disconnect(self):
+        pass
+
+
+__all__ = ["OpenRGBClient", "utils"]

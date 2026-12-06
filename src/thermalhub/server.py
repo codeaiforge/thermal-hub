@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 CodeAIForge
+"""HTTP API + static dashboard. Every /api route except /api/health needs the bearer token."""
+
+import hmac
+import json
+import logging
+import mimetypes
+import os
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import unquote, urlparse
+
+from .util import ApiError
+
+log = logging.getLogger("thermalhub.http")
+
+
+def make_handler(ctl, cfg):
+    web_dir = os.path.realpath(cfg["web_dir"])
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "thermalhub"
+
+        def log_message(self, fmt, *args):
+            log.debug("%s %s", self.address_string(), fmt % args)
+
+        def _send(self, code, obj=None, body=None, ctype="application/json"):
+            if body is None:
+                body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _authed(self):
+            hdr = self.headers.get("Authorization", "")
+            given = hdr[7:] if hdr.startswith("Bearer ") else ""
+            token = cfg["token"]  # read per request: the token can be rotated at runtime
+            return bool(token) and hmac.compare_digest(given.encode(), token.encode())
+
+        def _body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 64 * 1024:
+                raise ApiError("body too large", 413)
+            try:
+                return json.loads(self.rfile.read(n) or b"{}")
+            except json.JSONDecodeError:
+                raise ApiError("invalid JSON") from None
+
+        def _api(self, method, path):
+            if path == "/api/health":
+                return self._send(200, {"ok": True})
+            if not self._authed():
+                return self._send(401, {"error": "invalid or missing token"})
+            try:
+                if method == "GET" and path == "/api/state":
+                    return self._send(200, ctl.snapshot())
+                if method == "GET" and path == "/api/settings":
+                    return self._send(200, ctl.get_settings())
+                if method == "POST":
+                    body = self._body()
+                    routes = {
+                        "/api/channel": ctl.set_channel,
+                        "/api/speed": ctl.set_speed_v1,
+                        "/api/color": ctl.set_color,
+                        "/api/lcd": ctl.set_lcd,
+                        "/api/openrgb": ctl.set_openrgb,
+                        "/api/presets": ctl.save_preset,
+                        "/api/presets/apply": ctl.apply_preset,
+                        "/api/settings": ctl.update_settings,
+                        "/api/settings/reset": ctl.reset_settings,
+                        "/api/token/rotate": ctl.rotate_token,
+                        "/api/rescan": ctl.rescan,
+                    }
+                    if path in routes:
+                        return self._send(200, {"ok": True, "result": routes[path](body)})
+                    if path == "/api/reconnect":
+                        ctl.need_reconnect = True
+                        ctl.orgb.last_try = 0
+                        return self._send(200, {"ok": True})
+                if method == "DELETE" and path.startswith("/api/presets/"):
+                    return self._send(200, {"ok": True, "result": ctl.delete_preset(unquote(path[13:]))})
+                return self._send(404, {"error": "not found"})
+            except ApiError as e:
+                return self._send(e.code, {"error": str(e)})
+            except (ValueError, TypeError, KeyError, AssertionError) as e:
+                return self._send(400, {"error": f"rejected: {e}"})
+            except Exception as e:
+                log.exception("device error")
+                return self._send(502, {"error": f"device error: {e}"})
+
+        def _static(self, path):
+            if path in ("", "/"):
+                path = "/index.html"
+            full = os.path.realpath(os.path.join(web_dir, path.lstrip("/")))
+            if not full.startswith(web_dir + os.sep) or not os.path.isfile(full):
+                return self._send(404, {"error": "not found"})
+            ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+            if full.endswith(".webmanifest"):
+                ctype = "application/manifest+json"
+            with open(full, "rb") as f:
+                self._send(200, body=f.read(), ctype=ctype)
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+            if path.startswith("/api/"):
+                return self._api("GET", path)
+            return self._static(path)
+
+        def do_POST(self):
+            return self._api("POST", urlparse(self.path).path)
+
+        def do_DELETE(self):
+            return self._api("DELETE", urlparse(self.path).path)
+
+    return Handler

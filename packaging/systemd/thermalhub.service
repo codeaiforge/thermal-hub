@@ -1,0 +1,34 @@
+[Unit]
+Description=ThermalHub — fan, pump and RGB control
+Documentation=https://github.com/codeaiforge/thermal-hub
+After=network-online.target systemd-udev-settle.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=thermalhub
+Group=thermalhub
+ExecStart=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json
+# Runs after every stop, including crashes and kill -9: hands fans back to the BIOS/driver.
+ExecStopPost=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json --release
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+StateDirectory=thermalhub
+StateDirectoryMode=0750
+# Hardening. ProtectKernelTunables stays off on purpose: it makes /sys read-only, which blocks
+# fan PWM writes.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

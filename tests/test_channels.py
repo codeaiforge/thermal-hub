@@ -1,0 +1,115 @@
+"""Channel model, safety floors, curves and hand-back."""
+
+import json
+
+from conftest import read
+
+NCT1 = "hw:nct6798.hwmon1:pwm1"
+NCT2 = "hw:nct6798.hwmon1:pwm2"
+NCT3 = "hw:nct6798.hwmon1:pwm3"
+
+
+def test_inventory(make_controller):
+    ctl = make_controller()
+    chans = ctl.channels()
+    assert {"lc:nzxt-kraken-2023:pump", "lc:nzxt-kraken-2023:fan", NCT1, NCT2, NCT3, "hw:amdgpu.hwmon2:pwm1"} <= set(chans)
+    assert not any(c.startswith("hw:nzxtkraken3") for c in chans), "NZXT kernel hwmon must be left to liquidctl"
+    assert chans[NCT3].modes == ["auto"] and not chans[NCT3].writable
+    assert "hardware" in chans["lc:nzxt-kraken-2023:pump"].modes
+
+
+def test_untouched_headers_stay_on_bios(make_controller, hwmon):
+    make_controller()
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "5"
+
+
+def test_fixed_respects_floor_and_records_original(make_controller, hwmon):
+    ctl = make_controller()
+    cfg = ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 5})
+    assert cfg == {"mode": "fixed", "duty": 20}
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "1"
+    assert read(f"{hwmon['nct']}/pwm1") == str(round(20 * 2.55))
+    assert ctl.state["hw_original"][NCT1] == 5
+
+
+def test_pump_floor(make_controller):
+    ctl = make_controller()
+    assert ctl.set_channel({"id": "lc:nzxt-kraken-2023:pump", "mode": "fixed", "duty": 30})["duty"] == 60
+
+
+def test_curves_never_fall_as_temperature_rises(make_controller):
+    ctl = make_controller()
+    cfg = ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 90], [60, 10], [80, 100]]})
+    assert cfg["points"] == [[30, 90], [60, 90], [80, 100]]
+
+
+def test_curve_follows_source(make_controller, hwmon):
+    ctl = make_controller()
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [60, 50], [80, 100]]})
+    # CPU 52 °C → 20 + (52-30)/(60-30)*30 = 42 %
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(42 * 2.55))
+
+
+def test_missing_sensor_means_full_speed(make_controller, hwmon):
+    ctl = make_controller()
+    ctl.state["channels"][NCT2] = {"mode": "curve", "source": "hwt:gone:temp9", "points": [[30, 20], [80, 100]]}
+    ctl._run_curve(ctl.channels()[NCT2], ctl.state["channels"][NCT2], force=True)
+    assert read(f"{hwmon['nct']}/pwm2") == "255"
+
+
+def test_unknown_source_rejected(make_controller):
+    import pytest
+
+    from thermalhub.util import ApiError
+
+    ctl = make_controller()
+    with pytest.raises(ApiError):
+        ctl.set_channel({"id": NCT2, "mode": "curve", "source": "nope", "points": [[30, 20], [80, 100]]})
+
+
+def test_release_hands_back(make_controller, hwmon):
+    ctl = make_controller()
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    ctl.set_channel({"id": "hw:amdgpu.hwmon2:pwm1", "mode": "fixed", "duty": 60})
+    ctl.release(clean=True)
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "5"
+    assert read(f"{hwmon['amd']}/pwm1_enable") == "2"
+    assert ctl.state["hw_original"] == {}
+
+
+def test_crash_recovery(make_controller, hwmon, cfg):
+    """After kill -9 the header is still manual; --release restores the recorded original."""
+    ctl = make_controller()
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "1"
+    del ctl  # no release: simulated crash
+    with open(cfg["state_file"]) as f:
+        assert json.load(f)["hw_original"][NCT1] == 5
+    import liquidctl
+
+    from thermalhub.controller import Controller
+
+    rel = Controller(cfg, liquidctl.find_liquidctl_devices, with_lc=False)
+    rel.release(clean=False)
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "5"
+
+
+def test_aio_curve_gets_hardware_fallback_on_release(make_controller):
+    import liquidctl
+
+    ctl = make_controller()
+    ctl.set_channel({"id": "lc:nzxt-kraken-2023:fan", "mode": "curve", "source": "cpu", "points": [[30, 30], [80, 100]]})
+    liquidctl.CALLS.clear()
+    ctl.release(clean=True)
+    assert ("profile", "fan", [(20, 25), (30, 40), (35, 60), (40, 80), (45, 100)]) in liquidctl.CALLS
+
+
+def test_nvidia_read_only_without_root(monkeypatch):
+    import os
+
+    from thermalhub import nvidia
+
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    nv = nvidia.NvBackend()
+    assert [c.modes for c in nv.channels()] == [["auto"], ["auto"]]
+    assert "root" in nv.channels()[0].note

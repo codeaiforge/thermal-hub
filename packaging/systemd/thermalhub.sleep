@@ -1,0 +1,5 @@
+#!/bin/sh
+# NZXT and other USB coolers must be re-initialised after suspend/resume.
+case "$1" in
+  post) systemctl restart thermalhub.service ;;
+esac

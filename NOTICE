@@ -1,0 +1,38 @@
+ThermalHub
+Copyright (C) 2026 CodeAIForge
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. See LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. ThermalHub
+changes fan and pump speeds; you are responsible for keeping your hardware within safe limits.
+
+-------------------------------------------------------------------------------------------------
+Third-party software
+-------------------------------------------------------------------------------------------------
+ThermalHub installs the following components into its own Python environment. Binary packages
+(.deb, .rpm, Arch) ship them as wheels under /opt/thermalhub/wheelhouse.
+
+  liquidctl        GPL-3.0-or-later   https://github.com/liquidctl/liquidctl
+  openrgb-python   GPL-3.0            https://github.com/jath03/openrgb-python
+  nvidia-ml-py     BSD-3-Clause       https://pypi.org/project/nvidia-ml-py/
+  hidapi (cython-hidapi)  BSD-3-Clause / GPL-3.0 (dual)  https://github.com/trezor/cython-hidapi
+  pyusb            BSD-3-Clause       https://github.com/pyusb/pyusb
+  pillow           MIT-CMU (HPND)     https://python-pillow.github.io/
+  colorlog         MIT                https://github.com/borntyping/python-colorlog
+  docopt           MIT                https://github.com/docopt/docopt
+  crcmod           MIT                https://crcmod.sourceforge.net/
+  smbus            GPL-2.0            https://pypi.org/project/smbus/
+
+Optional external programs ThermalHub can set up but does not bundle: OpenRGB (GPL-2.0),
+lm-sensors (GPL-2.0+/LGPL-2.1+).
+
+-------------------------------------------------------------------------------------------------
+Trademarks
+-------------------------------------------------------------------------------------------------
+NZXT, Kraken, Corsair, Aquacomputer, Lian Li, NVIDIA, GeForce, AMD and other product names are
+trademarks of their respective owners. They are used only to describe hardware compatibility.
+ThermalHub is an independent project and is not affiliated with, endorsed by or sponsored by any
+of these companies.

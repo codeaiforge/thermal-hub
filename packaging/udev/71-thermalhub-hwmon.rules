@@ -1,0 +1,2 @@
+# Fan PWM controls (motherboard Super I/O, amdgpu): writable by the 'thermalhub' service group.
+ACTION=="add", SUBSYSTEM=="hwmon", RUN+="/opt/thermalhub/libexec/hwmon-perms.sh /sys%p"

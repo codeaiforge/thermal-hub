@@ -1,0 +1,5 @@
+# Runs after 73-seat-late (uaccess). Other packages' rules (e.g. liquidctl's 71-liquidctl.rules)
+# add a desktop-user ACL to NZXT nodes; an ACL masks the plain group bits, which locks out
+# the 'thermalhub' service group. Grant the group explicitly in the ACL as well.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1e71", RUN+="/usr/bin/setfacl -m g:thermalhub:rw $devnode"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1e71", RUN+="/usr/bin/setfacl -m g:thermalhub:rw $devnode"

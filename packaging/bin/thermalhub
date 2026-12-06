@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ThermalHub launcher: runs the service, --diagnose or --release with the bundled Python environment.
+PYTHONPATH=/opt/thermalhub/lib${PYTHONPATH:+:$PYTHONPATH} PYTHONDONTWRITEBYTECODE=1 \
+  exec /opt/thermalhub/venv/bin/python -m thermalhub "$@"

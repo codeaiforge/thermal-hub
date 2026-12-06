@@ -1,0 +1,3 @@
+# Give the 'thermalhub' service group access to NZXT USB devices (vendor 1e71).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1e71", GROUP="thermalhub", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1e71", GROUP="thermalhub", MODE="0660"

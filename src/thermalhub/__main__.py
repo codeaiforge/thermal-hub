@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 CodeAIForge
+"""
+ThermalHub — fan, pump and RGB control for Linux, with a web dashboard.
+
+Run:  thermalhub [--config PATH] [--diagnose | --release] [-v]
+
+Backends
+  liquidctl   AIO coolers and fan/RGB controllers (NZXT Kraken, Corsair, Aquacomputer, …)
+  hwmon       motherboard fan headers and AMD GPU fans (Linux PWM interface)
+  nvidia      NVIDIA GPU fans and temperature (NVML; control needs root)
+  openrgb     motherboard/RAM/GPU/peripheral lighting via OpenRGB's SDK server
+
+Safety model
+  * Duty floors per channel kind (pump, AIO fan, case fan, GPU fan) that no client can go below.
+  * Device-stored ("hardware") curves keep running if the bridge dies.
+  * Bridge-run curves go to 100 % when their sensor disappears.
+  * On stop — and after a crash, via `--release` in ExecStopPost — motherboard and GPU fans are
+    handed back to the BIOS/driver, and AIO channels on bridge curves get a hardware fallback.
+  * Every API call except /api/health needs `Authorization: Bearer <token>`.
+"""
+
+import argparse
+import copy
+import json
+import logging
+import os
+import signal
+import sys
+import threading
+from http.server import ThreadingHTTPServer
+
+from thermalhub import __version__
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+log = logging.getLogger("thermalhub")
+
+DEFAULT_CONFIG = {
+    "bind": "0.0.0.0",
+    "port": 8420,
+    "token": "",
+    "state_file": "/var/lib/thermalhub/state.json",
+    "web_dir": os.path.join(HERE, "web"),
+    "poll_interval": 2.0,
+    "pump_min_duty": 60,
+    "fan_min_duty": 20,
+    "case_fan_min_duty": 20,
+    "gpu_fan_min_duty": 25,
+    "release_duty": 70,
+    "cpu_sensor": "auto",
+    "hwmon": True,
+    "nvidia": True,
+    "openrgb": {"enabled": True, "host": "127.0.0.1", "port": 6742, "exclude": ["NZXT"]},
+    "fallback_curves": {
+        "pump": [[20, 60], [30, 70], [40, 85], [50, 100]],
+        "fan": [[20, 25], [30, 40], [35, 60], [40, 80], [45, 100]],
+    },
+}
+
+
+def load_config(path):
+    """defaults < config.json < settings.json (dashboard overrides). Keeps the pre-override
+    config in cfg["_base"] so the dashboard can reset to it."""
+    from thermalhub.settings import apply_overrides, load_overrides
+
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    if path and os.path.exists(path):
+        with open(path) as f:
+            user = json.load(f)
+        for k in ("fallback_curves", "openrgb"):
+            if isinstance(user.get(k), dict):
+                cfg[k].update(user.pop(k))
+        cfg.update(user)
+    cfg["pump_min_duty"] = max(20, int(cfg["pump_min_duty"]))  # pump hardware floor
+    cfg.setdefault("settings_file", os.path.join(os.path.dirname(cfg["state_file"]), "settings.json"))
+    cfg["config_file"] = path
+    base = copy.deepcopy(cfg)
+    apply_overrides(cfg, load_overrides(cfg["settings_file"]))
+    cfg["_base"] = base
+    return cfg
+
+
+def find_devices():
+    from liquidctl import find_liquidctl_devices
+
+    return find_liquidctl_devices()
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="thermalhub", description="ThermalHub " + __version__)
+    ap.add_argument("--config", default="/etc/thermalhub/config.json")
+    ap.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--diagnose", action="store_true", help="check device access and exit")
+    ap.add_argument("--release", action="store_true", help="hand every channel back to safe control and exit")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    cfg = load_config(args.config)
+
+    if args.diagnose:
+        logging.getLogger().setLevel(logging.WARNING)
+        from thermalhub.diagnose import diagnose
+
+        return diagnose(find_devices, cfg)
+
+    from thermalhub.controller import Controller
+
+    if args.release:
+        ctl = Controller(cfg, find_devices, with_lc=False)
+        if ctl.release_needs_lc():
+            try:
+                ctl.connect_lc()
+            except Exception as e:
+                log.error("release: liquidctl connect failed: %s", e)
+        ctl.release(clean=ctl.state.get("clean_stop", False))
+        return
+
+    if not cfg["token"] or len(cfg["token"]) < 16:
+        log.error("config needs a 'token' of at least 16 characters")
+        sys.exit(2)
+
+    from thermalhub.server import make_handler
+
+    ctl = Controller(cfg, find_devices)
+    ctl.start_static()
+    worker = threading.Thread(target=ctl.loop, name="poll", daemon=True)
+    worker.start()
+
+    httpd = ThreadingHTTPServer((cfg["bind"], int(cfg["port"])), make_handler(ctl, cfg))
+    httpd.daemon_threads = True
+
+    def on_signal(signum, _frame):
+        log.info("signal %s: shutting down", signum)
+        ctl.stop.set()
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+    log.info("ThermalHub %s listening on http://%s:%s (cpu sensor: %s)", __version__, cfg["bind"], cfg["port"], ctl.cpu_label)
+    try:
+        httpd.serve_forever()
+    finally:
+        worker.join(timeout=5)
+        ctl.release(clean=True)
+        log.info("bye")
+
+
+if __name__ == "__main__":
+    main()

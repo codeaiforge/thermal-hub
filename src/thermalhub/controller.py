@@ -1,0 +1,826 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 CodeAIForge
+"""Orchestrates all backends: state, validation, curves, presets, safe release."""
+
+import copy
+import json
+import logging
+import os
+import threading
+import time
+
+from .hwmon import HwmonBackend
+from .lc import LcBackend
+from .nvidia import NvBackend
+from .orgb import OrgbBackend
+from .sysmon import SystemMonitor, find_cpu_sensor
+from .util import ApiError, Ema, interpolate, jsonable, read_text
+
+
+def load_overrides_keys(path):
+    from .settings import load_overrides
+
+    return list(load_overrides(path).keys())
+
+
+def glob_proc_comms():
+    import glob as _g
+
+    for p in _g.glob("/proc/[0-9]*/comm"):
+        c = read_text(p)
+        if c:
+            yield c
+
+
+log = logging.getLogger("thermalhub")
+
+SPEEDS = ["slowest", "slower", "normal", "faster", "fastest"]
+STATE_KEYS = ("channels", "color", "lcd", "openrgb")
+
+
+def _hex_ok(c):
+    import re
+
+    return isinstance(c, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", c) is not None
+
+
+def migrate_v1(st):
+    """v1 kept {"speed": {dev: {pump|fan: {mode: liquid|cpu|fixed}}}}; v2 keys settings by channel id."""
+
+    def conv(speed):
+        out = {}
+        for dev, chans in (speed or {}).items():
+            for ch, cfg in chans.items():
+                cfg = dict(cfg)
+                if cfg.get("mode") == "liquid":
+                    cfg["mode"] = "hardware"
+                elif cfg.get("mode") == "cpu":
+                    cfg["mode"], cfg["source"] = "curve", "cpu"
+                out[f"lc:{dev}:{ch}"] = cfg
+        return out
+
+    if "speed" in st:
+        st.setdefault("channels", {}).update(conv(st.pop("speed")))
+    for p in st.get("presets", {}).values():
+        if "speed" in p:
+            p.setdefault("channels", {}).update(conv(p.pop("speed")))
+    return st
+
+
+class Controller:
+    def __init__(self, cfg, find_devices, with_lc=True):
+        self.cfg = cfg
+        self.find_devices = find_devices
+        self.lock = threading.RLock()
+        self.stop = threading.Event()
+        self.rev = 0
+        self.need_reconnect = with_lc
+        self.last_connect = 0.0
+        self.cpu_path, self.cpu_label = find_cpu_sensor(cfg["cpu_sensor"])
+        self.state = self._load_state()
+        self.lc = LcBackend()
+        self.hw = HwmonBackend() if cfg.get("hwmon", True) else None
+        self.nv = NvBackend() if cfg.get("nvidia", True) else None
+        self.orgb = OrgbBackend(cfg.get("openrgb", {}))
+        self.sysmon = SystemMonitor()
+        self.emas = {}
+        self.src_values = {}
+        self.sw_last = {}
+        self.curve_missing = set()
+        if not self.cpu_path:
+            log.warning("no CPU temperature sensor found; CPU curves will run at 100%")
+
+    # ------------------------------------------------------------------ persistence
+    def _load_state(self):
+        st = {"channels": {}, "color": {}, "lcd": {}, "openrgb": {}, "presets": {}, "hw_original": {}}
+        try:
+            with open(self.cfg["state_file"]) as f:
+                st.update(json.load(f))
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            log.error("could not read state file: %s", e)
+        for k in ("channels", "color", "lcd", "openrgb", "presets", "hw_original"):
+            st.setdefault(k, {})
+        return migrate_v1(st)
+
+    def save(self):
+        path = self.cfg["state_file"]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.state, f, indent=2)
+        os.replace(tmp, path)
+        self.rev += 1
+
+    def _remember(self, cid, original):
+        if cid not in self.state["hw_original"]:
+            self.state["hw_original"][cid] = original
+            self.save()
+
+    def _forget(self, cid):
+        if self.state["hw_original"].pop(cid, None) is not None:
+            self.save()
+
+    # ------------------------------------------------------------------ inventory
+    def channels(self):
+        out = {}
+        for b in (self.lc, self.hw, self.nv):
+            if b:
+                for c in b.channels():
+                    out[c.id] = c
+        return out
+
+    def _refresh_sources(self):
+        vals = {}
+        if self.cpu_path:
+            raw = read_text(self.cpu_path)
+            vals["cpu"] = int(raw) / 1000 if raw and raw.lstrip("-").isdigit() else None
+        for s in self.lc.sources() + (self.nv.sources() if self.nv else []):
+            vals[s["id"]] = s["value"]
+        for t in self.sysmon.data.get("temps", []):
+            vals[t["id"]] = t["value"]
+        self.src_values = vals
+        for sid, v in vals.items():
+            self.emas.setdefault(sid, Ema()).update(v)
+
+    def sources(self):
+        out = []
+        if self.cpu_path:
+            out.append(
+                {"id": "cpu", "label": f"CPU · {self.cpu_label}", "kind": "cpu", "value": jsonable(self.src_values.get("cpu"))}
+            )
+        for s in self.lc.sources():
+            out.append({**s, "value": jsonable(s["value"])})
+        if self.nv:
+            out += [{**s, "value": jsonable(s["value"])} for s in self.nv.sources()]
+        for t in self.sysmon.data.get("temps", []):
+            out.append(
+                {
+                    "id": t["id"],
+                    "label": f"{t['chip']} · {t['label']}",
+                    "kind": "gpu" if t["chip"] == "amdgpu" else "other",
+                    "value": t["value"],
+                }
+            )
+        return out
+
+    def floor(self, ch):
+        key = {"pump": "pump_min_duty", "fan": "fan_min_duty", "case": "case_fan_min_duty", "gpu": "gpu_fan_min_duty"}[ch.kind]
+        return max(int(ch.hw_min), int(self.cfg.get(key, 20)))
+
+    # ------------------------------------------------------------------ validation
+    def _points(self, ch, pts, lo_t=0, hi_t=110):
+        if not isinstance(pts, list) or not 2 <= len(pts) <= 10:
+            raise ApiError("curve needs 2-10 points")
+        floor, top = self.floor(ch), int(ch.hw_max)
+        clean = []
+        for p in pts:
+            t, d = float(p[0]), float(p[1])
+            if not lo_t <= t <= hi_t:
+                raise ApiError(f"temperatures must be {lo_t}-{hi_t} °C")
+            clean.append([round(t), min(top, max(floor, round(d)))])
+        clean.sort()
+        if len({t for t, _ in clean}) != len(clean):
+            raise ApiError("curve temperatures must be unique")
+        for i in range(1, len(clean)):
+            clean[i][1] = max(clean[i][1], clean[i - 1][1])  # never slower when hotter
+        return clean
+
+    def validate(self, ch, body, strict=True):
+        mode = body.get("mode")
+        if mode not in ch.modes:
+            raise ApiError(f"{ch.label}: mode '{mode}' not supported" + (f" — {ch.note}" if ch.note else ""))
+        if mode == "auto":
+            return {"mode": "auto"}
+        if mode == "fixed":
+            duty = int(round(float(body.get("duty", 0))))
+            return {"mode": "fixed", "duty": min(int(ch.hw_max), max(self.floor(ch), duty))}
+        if mode == "hardware":
+            return {"mode": "hardware", "points": self._points(ch, body.get("points"), 0, 100)}
+        if mode == "curve":
+            src = body.get("source")
+            if not isinstance(src, str) or (strict and src not in {s["id"] for s in self.sources()}):
+                raise ApiError(f"unknown temperature source '{src}'")
+            return {"mode": "curve", "source": src, "points": self._points(ch, body.get("points"))}
+        raise ApiError("bad mode")
+
+    # ------------------------------------------------------------------ hardware writes (hold lock)
+    def _fixed(self, ch, duty):
+        if ch.backend in ("hwmon", "nvidia"):
+            ch.set_fixed(duty, remember=self._remember)
+        else:
+            ch.set_fixed(duty)
+
+    def _apply(self, ch, cfg):
+        mode = cfg.get("mode")
+        self.sw_last.pop(ch.id, None)
+        if mode == "fixed":
+            self._fixed(ch, cfg["duty"])
+        elif mode == "hardware":
+            ch.set_hardware(cfg["points"])
+        elif mode == "curve":
+            self._run_curve(ch, cfg, force=True)
+        elif mode == "auto":
+            orig = self.state["hw_original"].get(ch.id)
+            if ch.backend in ("hwmon", "nvidia"):
+                ch.set_auto(original=orig)
+                self._forget(ch.id)
+
+    def _run_curve(self, ch, cfg, force=False):
+        ema = self.emas.get(cfg["source"])
+        v = ema.value if ema else None
+        if v is None:
+            duty = 100
+            if ch.id not in self.curve_missing:
+                log.warning("%s: source %s has no reading — running at 100%%", ch.id, cfg["source"])
+                self.curve_missing.add(ch.id)
+        else:
+            self.curve_missing.discard(ch.id)
+            duty = interpolate(cfg["points"], v)
+        duty = int(round(min(int(ch.hw_max), max(self.floor(ch), duty))))
+        last = self.sw_last.get(ch.id)
+        if force or last is None or abs(duty - last) >= 2 or (duty == 100 and last != 100):
+            self._fixed(ch, duty)
+            self.sw_last[ch.id] = duty
+
+    def _default_for(self, ch):
+        if ch.backend == "liquidctl" and "hardware" in ch.modes:
+            fb = self.cfg["fallback_curves"].get(ch.kind)
+            if fb:
+                return {"mode": "hardware", "points": fb}
+        return None
+
+    def _apply_saved(self, chans):
+        for ch in chans:
+            cfg = self.state["channels"].get(ch.id) or self._default_for(ch)
+            if not cfg:
+                continue
+            try:
+                self._apply(ch, self.validate(ch, cfg, strict=False))
+            except Exception as e:
+                log.error("%s: restore failed: %s", ch.id, e)
+
+    # ------------------------------------------------------------------ startup / connect
+    def start_static(self):
+        """hwmon + NVIDIA: recover from a crash, then restore saved fixed/curve settings."""
+        with self.lock:
+            self.state["clean_stop"] = False
+            try:
+                self.save()  # a crash from here on must trigger a full --release
+            except OSError as e:
+                log.error("could not save state: %s", e)
+            self.sysmon.sample()
+            self._refresh_sources()
+            static = (self.hw.channels() if self.hw else []) + (self.nv.channels() if self.nv else [])
+            byid = {c.id: c for c in static}
+            for cid, orig in list(self.state["hw_original"].items()):
+                ch = byid.get(cid)
+                if not ch:
+                    continue
+                mode = (self.state["channels"].get(cid) or {}).get("mode")
+                if mode in ("fixed", "curve"):
+                    if ch.backend == "hwmon":
+                        ch.original = orig  # keep the real pre-bridge value
+                    else:
+                        ch.taken = True
+                else:
+                    try:
+                        ch.set_auto(original=orig)
+                        log.info("%s: restored to automatic control after unclean stop", cid)
+                    except Exception as e:
+                        log.error("%s: could not restore: %s", cid, e)
+                    self._forget(cid)
+            self._apply_saved(static)
+
+    def connect_lc(self):
+        with self.lock:
+            self.lc.connect(self.find_devices)
+            for dev in self.lc.devices.values():
+                self._apply_saved(dev.channels)
+                for ch, cfg in self.state["color"].get(dev.key, {}).items():
+                    if ch in dev.color_channels:
+                        try:
+                            self.lc.set_color(dev, ch, cfg)
+                        except Exception as e:
+                            log.error("%s/%s: restore color failed: %s", dev.key, ch, e)
+                if dev.lcd:
+                    for action in ("brightness", "orientation", "screen"):
+                        v = self.state["lcd"].get(dev.key, {}).get(action)
+                        if v is not None:
+                            try:
+                                self.lc.set_lcd(dev, action, v)
+                            except Exception as e:
+                                log.error("%s/lcd %s restore failed: %s", dev.key, action, e)
+            self.need_reconnect = False
+            self.last_connect = time.monotonic()
+            self.rev += 1
+
+    def _apply_openrgb(self):
+        for dev_id, cfg in self.state["openrgb"].items():
+            try:
+                self.orgb.apply(dev_id, cfg)
+            except KeyError:
+                pass  # device not present right now
+            except Exception as e:
+                log.error("OpenRGB %s: restore failed: %s", dev_id, e)
+
+    # ------------------------------------------------------------------ API operations
+    def set_channel(self, body):
+        with self.lock:
+            ch = self.channels().get(body.get("id"))
+            if not ch:
+                raise ApiError(f"unknown channel '{body.get('id')}'", 404)
+            cfg = self.validate(ch, body)
+            self._apply(ch, cfg)
+            self.state["channels"][ch.id] = cfg
+            self.save()
+            return cfg
+
+    def set_speed_v1(self, body):
+        """Compatibility with the v1 /api/speed body."""
+        mode = {"liquid": "hardware", "cpu": "curve"}.get(body.get("mode"), body.get("mode"))
+        b = {**body, "id": f"lc:{body.get('device')}:{body.get('channel')}", "mode": mode}
+        if body.get("mode") == "cpu":
+            b["source"] = "cpu"
+        return self.set_channel(b)
+
+    def _dev(self, key):
+        dev = self.lc.devices.get(key)
+        if not dev:
+            raise ApiError(f"unknown device '{key}'", 404)
+        return dev
+
+    def set_color(self, body):
+        with self.lock:
+            dev = self._dev(body.get("device"))
+            ch, mode = body.get("channel"), body.get("mode")
+            if ch not in dev.color_channels:
+                raise ApiError(f"{dev.key} has no lighting channel '{ch}'")
+            if mode not in dev.color_modes:
+                raise ApiError(f"unsupported mode '{mode}'")
+            colors = body.get("colors") or []
+            if not all(_hex_ok(c) for c in colors):
+                raise ApiError("colors must be #rrggbb strings")
+            mn, mx = dev.color_modes[mode]
+            if len(colors) < mn:
+                raise ApiError(f"mode '{mode}' needs at least {mn} color(s)")
+            speed = body.get("speed", "normal")
+            direction = body.get("direction", "forward")
+            if speed not in SPEEDS or direction not in ("forward", "backward"):
+                raise ApiError("bad speed or direction")
+            cfg = {"mode": mode, "colors": colors[:mx] if mx else [], "speed": speed, "direction": direction}
+            self.lc.set_color(dev, ch, cfg)
+            chans = self.state["color"].setdefault(dev.key, {})
+            if ch == "sync":
+                chans.clear()
+            chans.pop(ch, None)
+            chans[ch] = cfg
+            self.save()
+            return cfg
+
+    def set_lcd(self, body):
+        with self.lock:
+            dev = self._dev(body.get("device"))
+            if not dev.lcd:
+                raise ApiError(f"{dev.key} has no LCD")
+            action, value = body.get("action"), body.get("value")
+            if action == "brightness":
+                value = int(value)
+                if not 0 <= value <= 100:
+                    raise ApiError("brightness must be 0-100")
+            elif action == "orientation":
+                value = int(value)
+                if value not in (0, 90, 180, 270):
+                    raise ApiError("orientation must be 0, 90, 180 or 270")
+            elif action == "screen":
+                if value != "liquid":
+                    raise ApiError("only the 'liquid' screen is supported")
+            else:
+                raise ApiError("action must be brightness, orientation or screen")
+            self.lc.set_lcd(dev, action, value)
+            self.state["lcd"].setdefault(dev.key, {})[action] = value
+            self.save()
+            return {action: value}
+
+    def set_openrgb(self, body):
+        with self.lock:
+            if not self.orgb.connected:
+                raise ApiError("OpenRGB is not connected", 409)
+            dev_id = body.get("device")
+            colors = body.get("colors") or []
+            if not all(_hex_ok(c) for c in colors):
+                raise ApiError("colors must be #rrggbb strings")
+            speed = body.get("speed")
+            if speed is not None and not 0 <= float(speed) <= 100:
+                raise ApiError("speed must be 0-100")
+            cfg = {"mode": str(body.get("mode")), "colors": colors[:16], "speed": speed}
+            try:
+                self.orgb.apply(dev_id, cfg)
+            except (KeyError, ValueError) as e:
+                raise ApiError(str(e.args[0]) if e.args else str(e)) from None
+            except OSError as e:
+                self.orgb.drop(e)
+                raise ApiError(f"OpenRGB connection lost: {e}", 502) from e
+            self.state["openrgb"][dev_id] = cfg
+            self.save()
+            return cfg
+
+    def save_preset(self, body):
+        name = str(body.get("name", "")).strip()[:40]
+        if not name:
+            raise ApiError("preset needs a name")
+        with self.lock:
+            self.state["presets"][name] = {k: copy.deepcopy(self.state[k]) for k in STATE_KEYS}
+            self.save()
+        return {"saved": name}
+
+    def apply_preset(self, body):
+        name = body.get("name")
+        with self.lock:
+            p = self.state["presets"].get(name)
+            if not p:
+                raise ApiError(f"no preset '{name}'", 404)
+            for k in STATE_KEYS:
+                self.state[k] = copy.deepcopy(p.get(k, {}))
+            errors = []
+            for ch in self.channels().values():
+                cfg = self.state["channels"].get(ch.id)
+                if cfg is None and ch.backend in ("hwmon", "nvidia"):
+                    cfg = {"mode": "auto"}  # preset doesn't mention it: give it back to the BIOS
+                if cfg is None:
+                    cfg = self._default_for(ch)
+                if cfg:
+                    try:
+                        self._apply(ch, self.validate(ch, cfg, strict=False))
+                    except Exception as e:
+                        errors.append(f"{ch.label}: {e}")
+            for dev in self.lc.devices.values():
+                for ch, cfg in self.state["color"].get(dev.key, {}).items():
+                    try:
+                        self.lc.set_color(dev, ch, cfg)
+                    except Exception as e:
+                        errors.append(f"{dev.name} {ch}: {e}")
+                for action, v in self.state["lcd"].get(dev.key, {}).items():
+                    try:
+                        self.lc.set_lcd(dev, action, v)
+                    except Exception as e:
+                        errors.append(f"{dev.name} screen: {e}")
+            if self.orgb.connected:
+                self._apply_openrgb()
+            self.save()
+        return {"applied": name, "errors": errors}
+
+    def delete_preset(self, name):
+        with self.lock:
+            if self.state["presets"].pop(name, None) is None:
+                raise ApiError(f"no preset '{name}'", 404)
+            self.save()
+        return {"deleted": name}
+
+    def snapshot(self):
+        with self.lock:
+            chans = []
+            for ch in self.channels().values():
+                d = ch.describe()
+                d["floor"] = self.floor(ch)
+                d["setting"] = (
+                    self.state["channels"].get(ch.id)
+                    or self._default_for(ch)
+                    or ({"mode": "auto"} if "auto" in ch.modes else None)
+                )
+                chans.append(d)
+            return {
+                "ok": True,
+                "rev": self.rev,
+                "time": time.time(),
+                "cpu": {"temp": jsonable(self.src_values.get("cpu")), "sensor": self.cpu_label},
+                "channels": chans,
+                "sources": self.sources(),
+                "devices": [d.describe() for d in self.lc.devices.values()],
+                "failed": self.lc.failed,
+                "nvidia": None if not self.nv or self.nv.ok else self.nv.reason,
+                "openrgb": self.orgb.describe(),
+                "settings": {k: self.state[k] for k in ("color", "lcd", "openrgb")},
+                "presets": sorted(self.state["presets"]),
+                "reconnecting": self.need_reconnect,
+                "system": self.sysmon.data,
+            }
+
+    # ------------------------------------------------------------------ loop
+    def loop(self):
+        while not self.stop.is_set():
+            if self.lc.failed and time.monotonic() - self.last_connect > 60:
+                log.info("retrying devices that failed to connect")
+                self.need_reconnect = True
+            if self.need_reconnect:
+                try:
+                    self.connect_lc()
+                except Exception as e:
+                    log.error("reconnect failed: %s", e)
+                    self.stop.wait(5)
+                    continue
+            try:
+                self.sysmon.sample()
+            except Exception as e:
+                log.debug("system sample failed: %s", e)
+            with self.lock:
+                try:
+                    self.lc.poll()
+                except Exception as e:
+                    log.error("liquidctl: %s — will reconnect", e)
+                    self.need_reconnect = True
+                self._refresh_sources()
+                for ch in self.channels().values():
+                    cfg = self.state["channels"].get(ch.id)
+                    if cfg and cfg.get("mode") == "curve":
+                        try:
+                            self._run_curve(ch, cfg)
+                        except Exception as e:
+                            log.error("%s: curve write failed: %s", ch.id, e)
+                if self.orgb.ensure():
+                    self._apply_openrgb()
+            self.stop.wait(self.cfg["poll_interval"])
+
+    # ------------------------------------------------------------------ settings (dashboard)
+    def _cpu_chips(self):
+        from .util import hwmon_chips
+
+        return sorted({name for _p, name, _k in hwmon_chips() if not name.startswith("nzxt")})
+
+    def get_settings(self):
+        from . import __version__
+        from .settings import editable_view
+
+        with self.lock:
+            return {
+                "values": editable_view(self.cfg),
+                "defaults": editable_view(self.cfg["_base"]),
+                "overridden": sorted(k for k in load_overrides_keys(self.cfg["settings_file"]) if k != "token"),
+                "meta": {
+                    "version": __version__,
+                    "bind": self.cfg["bind"],
+                    "port": self.cfg["port"],
+                    "config_file": self.cfg.get("config_file"),
+                    "settings_file": self.cfg["settings_file"],
+                    "cpu_chips": self._cpu_chips(),
+                    "cpu_sensor_now": self.cpu_label,
+                    "running_as_root": os.geteuid() == 0,
+                },
+                "setup": self.setup_checks(),
+            }
+
+    def update_settings(self, patch):
+        from .settings import load_overrides, save_overrides, validate
+
+        with self.lock:
+            clean = validate(patch, self.cfg, self._cpu_chips())
+            over = load_overrides(self.cfg["settings_file"])
+            for k, v in clean.items():
+                if k in ("openrgb", "fallback_curves"):
+                    over[k] = {**over.get(k, {}), **v}
+                    self.cfg[k] = {**self.cfg[k], **v}
+                else:
+                    over[k] = v
+                    self.cfg[k] = v
+            save_overrides(self.cfg["settings_file"], over)
+            self._apply_live(set(clean))
+            self.rev += 1
+            return {"changed": sorted(clean)}
+
+    def reset_settings(self, _body=None):
+        from .settings import EDITABLE, load_overrides, save_overrides
+
+        with self.lock:
+            over = load_overrides(self.cfg["settings_file"])
+            keep = {k: v for k, v in over.items() if k == "token"}
+            save_overrides(self.cfg["settings_file"], keep)
+            for k in EDITABLE:
+                self.cfg[k] = copy.deepcopy(self.cfg["_base"][k])
+            self._apply_live(set(EDITABLE))
+            self.rev += 1
+            return {"reset": True}
+
+    def rotate_token(self, _body=None):
+        import secrets
+
+        from .settings import load_overrides, save_overrides
+
+        with self.lock:
+            tok = secrets.token_urlsafe(24)
+            over = load_overrides(self.cfg["settings_file"])
+            over["token"] = tok
+            save_overrides(self.cfg["settings_file"], over)
+            self.cfg["token"] = tok
+            log.info("access token rotated from the dashboard")
+            return {"token": tok}
+
+    def rescan(self, _body=None):
+        with self.lock:
+            if self.cfg.get("hwmon", True):
+                self.hw = HwmonBackend()
+            if self.cfg.get("nvidia", True) and not (self.nv and self.nv.ok):
+                self.nv = NvBackend()
+            self.cpu_path, self.cpu_label = find_cpu_sensor(self.cfg["cpu_sensor"])
+            self.start_static()
+            self.need_reconnect = True
+            self.orgb.last_try = 0
+            self.rev += 1
+        return {"rescanned": True}
+
+    def _apply_live(self, changed):
+        if "cpu_sensor" in changed:
+            self.cpu_path, self.cpu_label = find_cpu_sensor(self.cfg["cpu_sensor"])
+            self._refresh_sources()
+        if "hwmon" in changed:
+            if not self.cfg["hwmon"] and self.hw:
+                for ch in self.hw.channels():
+                    self._release_channel(ch)
+                self.hw = None
+            elif self.cfg["hwmon"] and not self.hw:
+                self.hw = HwmonBackend()
+                self.start_static()
+        if "nvidia" in changed:
+            if not self.cfg["nvidia"] and self.nv:
+                for ch in self.nv.channels():
+                    self._release_channel(ch)
+                self.nv = None
+            elif self.cfg["nvidia"] and not self.nv:
+                self.nv = NvBackend()
+                self.start_static()
+        if "openrgb" in changed:
+            if self.orgb.connected:
+                self.orgb.drop("settings changed")
+            self.orgb = OrgbBackend(self.cfg["openrgb"])
+            self.orgb.ensure()
+            if self.orgb.connected:
+                self._apply_openrgb()
+        if changed & {"pump_min_duty", "fan_min_duty", "case_fan_min_duty", "gpu_fan_min_duty", "fallback_curves"}:
+            # re-apply so every channel respects the new floors / default curves right away
+            self._apply_saved(
+                [
+                    c
+                    for c in self.channels().values()
+                    if (self.state["channels"].get(c.id) or {}).get("mode") not in (None, "auto") or self._default_for(c)
+                ]
+            )
+
+    # ------------------------------------------------------------------ setup checklist
+    def setup_checks(self):
+        SETUP = "sudo thermalhub-setup"
+        out = []
+
+        def add(cid, status, title, detail=None, fix=None):
+            out.append({"id": cid, "status": status, "title": title, "detail": detail, "fix": fix})
+
+        devs, failed = list(self.lc.devices.values()), self.lc.failed
+        if failed:
+            add(
+                "coolers",
+                "error",
+                f"{len(failed)} cooler/controller(s) could not be opened",
+                "; ".join(f"{f['name']}: {f['error']}" for f in failed),
+                SETUP,
+            )
+        elif devs:
+            add("coolers", "ok", f"{len(devs)} liquidctl device(s) connected", ", ".join(d.name for d in devs))
+        else:
+            add(
+                "coolers",
+                "warn",
+                "No coolers or fan/RGB controllers found",
+                "Check the internal USB cable, and close NZXT CAM or other fan tools.",
+                None,
+            )
+
+        if not self.cfg.get("hwmon", True):
+            add("mobo", "info", "Motherboard & AMD GPU fans are switched off", "Turn them on under Hardware.")
+        else:
+            hw = self.hw.channels() if self.hw else []
+            case = [c for c in hw if c.kind == "case"]
+            perm = [c for c in hw if not c.writable and "permission" in (c.note or "")]
+            if not case:
+                add(
+                    "mobo",
+                    "warn",
+                    "No motherboard fan controls found",
+                    "The board's fan-controller driver is not loaded. Setup detects and loads it.",
+                    SETUP,
+                )
+            elif perm:
+                add("mobo", "warn", f"{len(perm)} fan header(s) not writable", "Permissions are missing.", SETUP)
+            else:
+                ro = [c for c in case if not c.writable]
+                add(
+                    "mobo",
+                    "ok",
+                    f"{len(case) - len(ro)} motherboard fan header(s) controllable",
+                    f"{len(ro)} header(s) have no manual mode on this board." if ro else None,
+                )
+
+        if self.cpu_path:
+            add("cpu", "ok", f"CPU temperature: {self.cpu_label}")
+        else:
+            add("cpu", "error", "No CPU temperature sensor", "CPU curves would run fans at 100%.", SETUP)
+
+        if self.cfg.get("nvidia", True) and self.nv and self.nv.ok and self.nv.channels():
+            if self.nv.channels()[0].writable:
+                add("nvidia", "ok", f"NVIDIA fans controllable ({len(self.nv.channels())})")
+            else:
+                add(
+                    "nvidia",
+                    "info",
+                    "NVIDIA fans are read-only",
+                    "NVIDIA only allows fan control as root. Setup can run ThermalHub as root if you accept that.",
+                    "sudo thermalhub-setup --nvidia-control",
+                )
+
+        o = self.orgb
+        if not o.enabled:
+            add("openrgb", "info", "OpenRGB is switched off", "Turn it on under OpenRGB.")
+        elif o.lib is None:
+            add("openrgb", "warn", "OpenRGB support library missing", None, SETUP)
+        elif not o.connected:
+            add(
+                "openrgb",
+                "warn",
+                "OpenRGB server not running",
+                o.error,
+                "Setup installs OpenRGB and starts its server at login: " + SETUP,
+            )
+        else:
+            n = len(o.describe().get("devices", []))
+            add("openrgb", "ok", f"OpenRGB connected ({n} device{'s' if n != 1 else ''})")
+
+        rivals = self._rival_processes()
+        if rivals:
+            add(
+                "conflicts",
+                "warn",
+                "Other fan/RGB tools are running: " + ", ".join(rivals),
+                "Two programs controlling the same fans fight each other. Stop or uninstall them.",
+            )
+
+        if self.cfg["bind"] in ("0.0.0.0", "::"):
+            add(
+                "access",
+                "info",
+                f"Dashboard reachable on your network at port {self.cfg['port']}",
+                "For HTTPS, remote access and installing it as an app on every device, use Tailscale: "
+                "sudo tailscale serve --bg " + str(self.cfg["port"]),
+            )
+        return out
+
+    @staticmethod
+    def _rival_processes():
+        names = {
+            "coolercontrold": "CoolerControl",
+            "coolercontrol": "CoolerControl",
+            "fancontrol": "fancontrol",
+            "liqctld": "CoolerControl",
+            "nbfc_service": "NBFC",
+            "thinkfan": "thinkfan",
+        }
+        found = set()
+        for comm in glob_proc_comms():
+            if comm in names:
+                found.add(names[comm])
+        return sorted(found)
+
+    # ------------------------------------------------------------------ release
+    def _release_channel(self, ch):
+        cfg = self.state["channels"].get(ch.id) or {}
+        try:
+            if ch.backend in ("hwmon", "nvidia"):
+                orig = self.state["hw_original"].get(ch.id)
+                if orig is not None or getattr(ch, "taken", False) or getattr(ch, "original", None) is not None:
+                    ch.set_auto(original=orig)
+                    self.state["hw_original"].pop(ch.id, None)
+                    log.info("%s: handed back to automatic control", ch.id)
+            elif cfg.get("mode") == "curve":
+                fb = self._default_for(ch)
+                if fb:
+                    ch.set_hardware(self.validate(ch, fb, strict=False)["points"])
+                    log.info("%s: handed over to hardware fallback curve", ch.id)
+                else:
+                    ch.set_fixed(max(self.floor(ch), int(self.cfg.get("release_duty", 70))))
+                    log.info("%s: left at fixed safe duty", ch.id)
+        except Exception as e:
+            log.error("%s: release failed: %s", ch.id, e)
+
+    def release(self, clean=False):
+        """Leave every channel safe without this process. Used on stop and by --release."""
+        with self.lock:
+            self.state["clean_stop"] = clean
+            for ch in self.channels().values():
+                self._release_channel(ch)
+            try:
+                self.save()
+            except Exception as e:
+                log.error("could not save state: %s", e)
+            self.lc.disconnect()
+
+    def release_needs_lc(self):
+        if self.state.get("clean_stop"):
+            return False  # the bridge already released everything on a clean stop
+        return any(cid.startswith("lc:") and cfg.get("mode") == "curve" for cid, cfg in self.state["channels"].items())

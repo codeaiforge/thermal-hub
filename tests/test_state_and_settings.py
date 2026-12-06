@@ -1,0 +1,97 @@
+"""Persistence, migration from nzxt-bridge, dashboard settings and presets."""
+
+import pytest
+
+from thermalhub.controller import migrate_v1
+from thermalhub.settings import validate
+from thermalhub.util import ApiError
+
+
+def test_migrate_v1():
+    st = migrate_v1(
+        {
+            "speed": {
+                "k": {
+                    "pump": {"mode": "liquid", "points": [[20, 60], [50, 100]]},
+                    "fan": {"mode": "cpu", "points": [[40, 30], [80, 100]]},
+                }
+            },
+            "presets": {"Q": {"speed": {"k": {"fan": {"mode": "fixed", "duty": 40}}}}},
+        }
+    )
+    assert st["channels"]["lc:k:pump"]["mode"] == "hardware"
+    assert st["channels"]["lc:k:fan"] == {"mode": "curve", "source": "cpu", "points": [[40, 30], [80, 100]]}
+    assert st["presets"]["Q"]["channels"]["lc:k:fan"] == {"mode": "fixed", "duty": 40}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"pump_min_duty": 10},
+        {"bind": "1.2.3.4"},
+        {"token": "x"},
+        {"openrgb": {"host": "bad host;rm"}},
+        {"poll_interval": 0.1},
+        {"cpu_sensor": "nope"},
+    ],
+)
+def test_settings_rejected(patch, cfg):
+    with pytest.raises(ApiError):
+        validate(patch, cfg, ["coretemp"])
+
+
+def test_fallback_curve_clamped_to_floor(cfg):
+    clean = validate({"fallback_curves": {"pump": [[20, 30], [50, 100]]}}, cfg, [])
+    assert clean["fallback_curves"]["pump"] == [[20, 60], [50, 100]]
+
+
+def test_floor_change_applies_live(make_controller, hwmon):
+    from conftest import read
+
+    ctl = make_controller()
+    ctl.set_channel({"id": "hw:nct6798.hwmon1:pwm1", "mode": "fixed", "duty": 22})
+    ctl.update_settings({"case_fan_min_duty": 35})
+    assert read(f"{hwmon['nct']}/pwm1") == str(round(35 * 2.55))
+
+
+def test_backend_off_hands_back(make_controller, hwmon):
+    from conftest import read
+
+    ctl = make_controller()
+    ctl.set_channel({"id": "hw:nct6798.hwmon1:pwm1", "mode": "fixed", "duty": 40})
+    ctl.update_settings({"hwmon": False})
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "5"
+    ctl.update_settings({"hwmon": True})
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "1", "saved fixed setting comes back"
+
+
+def test_token_rotation_and_reset(make_controller, cfg):
+    ctl = make_controller()
+    old = cfg["token"]
+    new = ctl.rotate_token()["token"]
+    assert new != old and cfg["token"] == new
+    ctl.update_settings({"fan_min_duty": 30})
+    ctl.reset_settings()
+    assert cfg["fan_min_duty"] == 20 and cfg["token"] == new
+
+
+def test_presets_roundtrip(make_controller):
+    ctl = make_controller()
+    ctl.set_channel({"id": "hw:nct6798.hwmon1:pwm2", "mode": "fixed", "duty": 50})
+    ctl.save_preset({"name": "Quiet"})
+    ctl.set_channel({"id": "hw:nct6798.hwmon1:pwm2", "mode": "auto"})
+    res = ctl.apply_preset({"name": "Quiet"})
+    assert res["errors"] == [] and ctl.state["channels"]["hw:nct6798.hwmon1:pwm2"]["duty"] == 50
+
+
+def test_openrgb_hides_nzxt_and_applies(make_controller):
+    import openrgb
+
+    ctl = make_controller()
+    ctl.orgb.ensure()
+    names = [d["name"] for d in ctl.orgb.describe()["devices"]]
+    assert names == ["ASUS ROG STRIX Z490-E", "Kingston Fury DDR4"]
+    ctl.set_openrgb({"device": "0:ASUS ROG STRIX Z490-E", "mode": "Breathing", "colors": ["#ff0000"], "speed": 50})
+    assert openrgb.LOG[-1] == ("mode", "ASUS ROG STRIX Z490-E", "Breathing", [(255, 0, 0)], 2)
+    with pytest.raises(ApiError):
+        ctl.set_openrgb({"device": "2:NZXT Kraken 2023", "mode": "Static", "colors": ["#ff0000"]})

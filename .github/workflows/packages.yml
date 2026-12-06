@@ -1,0 +1,101 @@
+name: Packages
+
+# Builds the .deb, .rpm and Arch packages plus the source tarball, then installs each package on
+# its distribution as a smoke test. Called by ci.yml and release.yml; can also be run by hand.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NFPM_VERSION: "2.46.0"
+
+jobs:
+  build:
+    name: Build
+    # Oldest supported glibc: compiled wheels (crcmod, smbus) built here run on newer systems too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.10
+            3.11
+            3.12
+            3.13
+            3.14
+      - name: Version
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)" >> "$GITHUB_ENV"
+      - name: Offline wheelhouse (Python 3.10–3.14)
+        run: scripts/build-wheelhouse.sh
+      - name: Install nFPM ${{ env.NFPM_VERSION }} (checksum verified)
+        run: |
+          base="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          file="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSLO "$base/$file" && curl -fsSLO "$base/checksums.txt"
+          grep " ${file}\$" checksums.txt | sha256sum -c -
+          tar xzf "$file" nfpm && sudo install -m 0755 nfpm /usr/local/bin/nfpm
+      - name: Build packages
+        run: |
+          mkdir -p dist
+          for p in deb rpm archlinux; do nfpm package --config packaging/nfpm.yaml --packager "$p" --target dist/; done
+          git archive --format=tar.gz --prefix="thermalhub-${VERSION}/" -o "dist/thermalhub-${VERSION}.tar.gz" HEAD
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  smoke-deb:
+    name: Install test (Ubuntu, systemd)
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install
+        run: sudo apt-get update -qq && sudo apt-get install -y ./dist/thermalhub_*_amd64.deb
+      - name: Service answers
+        run: |
+          thermalhub --version
+          systemctl is-active thermalhub
+          for _ in $(seq 1 20); do curl -fsS http://127.0.0.1:8420/api/health && exit 0; sleep 1; done
+          sudo journalctl -u thermalhub --no-pager; exit 1
+      - name: Remove
+        run: |
+          sudo apt-get remove -y thermalhub
+          ! systemctl is-active thermalhub
+          test ! -e /opt/thermalhub/venv
+
+  smoke-rpm:
+    name: Install test (Fedora)
+    needs: build
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: dnf install -y ./dist/thermalhub-*.x86_64.rpm
+      - run: thermalhub --version && test -x /opt/thermalhub/venv/bin/python
+
+  smoke-arch:
+    name: Install test (Arch)
+    needs: build
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: pacman -Syu --noconfirm && pacman -U --noconfirm dist/thermalhub-*.pkg.tar.zst
+      - run: thermalhub --version && test -x /opt/thermalhub/venv/bin/python
