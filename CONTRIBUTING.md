@@ -54,6 +54,7 @@ By contributing you agree that your contribution is licensed under the
 
 1. Update the version in `pyproject.toml` and `src/thermalhub/__init__.py`, and move *Unreleased*
    to a new section in `CHANGELOG.md`.
-2. Commit, then `git tag -a vX.Y.Z -m "ThermalHub X.Y.Z" && git push --follow-tags`.
-3. The *Release* workflow checks the versions, builds and install-tests the packages and
-   publishes the GitHub release.
+2. Write the release notes in `docs/releases/vX.Y.Z.md`, following the previous release's file.
+3. Commit, then create a signed tag (`git tag -s vX.Y.Z`) and push `main` before the tag.
+4. The *Release* workflow checks the versions and the notes file, builds and install-tests the
+   packages, publishes the GitHub release with those notes and updates the live demo.
