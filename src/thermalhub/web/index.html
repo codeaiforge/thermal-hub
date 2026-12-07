@@ -49,7 +49,7 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .card h2 .rng button{padding:3px 9px;font-size:12px;flex:none}
 .card h2 #histCsv{margin-left:6px}
 .card h2 .tag{font-size:11px;color:var(--muted);font-weight:500;background:var(--panel2);border:1px solid var(--line);padding:1px 7px;border-radius:99px}
-.card .desc{color:var(--muted);font-size:12.5px;margin:0 0 12px}
+.card .desc{color:var(--muted);font-size:12.5px;line-height:1.4;min-height:2.8em;margin:0 0 12px} /* two lines kept, so controls line up across cards */
 .read{display:flex;gap:16px;margin:6px 0 12px;font-variant-numeric:tabular-nums}
 .read b{font-size:20px;font-weight:650}
 .read span{color:var(--muted);font-size:12px;display:block}
@@ -60,6 +60,7 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .lcdtop{display:flex;align-items:center;gap:14px;margin-bottom:12px}
 .lcdprev{width:104px;height:104px;flex:none;border-radius:50%;background:#000;border:3px solid #2a303a;overflow:hidden;display:grid;place-items:center}
 .lcdprev img{width:100%;height:100%;display:block}
+.lcdprev [hidden]{display:none}
 .lcdprev span{font-size:11px;color:var(--muted);text-align:center;padding:12px;line-height:1.3}
 .lcdpages{border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin-bottom:10px}
 .lcdpages .slots{flex:1;min-width:0;display:grid;gap:6px}
