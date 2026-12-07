@@ -49,7 +49,7 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
   time. Supported coolers also offer an *In-cooler curve* stored in the device.
 - **Lighting.** Effects, colours, speed and direction on liquidctl RGB controllers, and
   motherboard, RAM, GPU and peripheral RGB through [OpenRGB](https://openrgb.org).
-- **Kraken LCD.** Screen on/off, brightness, rotation and the coolant-temperature screen.
+- **Kraken LCD.** Your own picture, or the coolant-temperature screen; on/off, brightness and rotation.
 - **Dashboard.** Installable web app (PWA) for desktop and phone with live temperatures and
   history, a system panel (per-core CPU load, memory, network, disk, all sensors), presets and a
   demo mode.

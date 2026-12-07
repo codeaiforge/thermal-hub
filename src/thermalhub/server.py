@@ -59,7 +59,7 @@ def make_handler(ctl, cfg):
 
         def _body(self):
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 64 * 1024:
+            if n > (4 << 20 if self.path.startswith("/api/lcd") else 64 << 10):  # pictures for the LCD
                 raise ApiError("body too large", 413)
             try:
                 return json.loads(self.rfile.read(n) or b"{}")

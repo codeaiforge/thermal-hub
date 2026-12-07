@@ -230,3 +230,53 @@ def test_mqtt_settings_start_the_bridge_and_keep_the_password(make_controller):
         ctl.update_settings({"mqtt": {"host": "bad host;rm"}})
     ctl.update_settings({"mqtt": {"enabled": False}})
     assert ctl.mqtt is None
+
+
+def test_lcd_picture_is_fitted_kept_and_resent(make_controller):
+    import base64
+    import io
+    import os
+
+    import liquidctl
+    import pytest
+    from PIL import Image
+
+    from thermalhub.util import ApiError
+
+    ctl = make_controller()
+    dev = next(d for d in ctl.lc.devices.values() if d.lcd)
+
+    def b64(im, fmt="PNG"):
+        buf = io.BytesIO()
+        im.save(buf, fmt)
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+    liquidctl.CALLS.clear()
+    assert ctl.set_lcd({"device": dev.key, "action": "image", "value": b64(Image.new("RGB", (800, 400), "red"))}) == {
+        "screen": "image"
+    }
+    path = ctl._lcd_image(dev)
+    assert Image.open(path).size == (240, 240) and ("screen", "static", path) in liquidctl.CALLS
+    assert ctl.state["lcd"][dev.key]["screen"] == "image"
+
+    liquidctl.CALLS.clear()
+    ctl.set_lcd({"device": dev.key, "action": "orientation", "value": 90})
+    assert [c[1] for c in liquidctl.CALLS] == ["orientation", "static"]  # the picture follows the rotation
+
+    liquidctl.CALLS.clear()
+    assert not ctl._restore_lcd(dev)  # after a reconnect: rotation before the picture
+    assert [c[1] for c in liquidctl.CALLS][-2:] == ["orientation", "static"]
+
+    liquidctl.CALLS.clear()
+    ctl.set_lcd({"device": dev.key, "action": "tilt", "value": 20})
+    sent = liquidctl.CALLS[-1][2]
+    assert liquidctl.CALLS == [("screen", "static", sent)] and sent.endswith("-tilted.png")
+    assert Image.open(sent).getpixel((2, 2)) == (0, 0, 0)  # corner turned away
+    with pytest.raises(ApiError):
+        ctl.set_lcd({"device": dev.key, "action": "tilt", "value": 60})
+
+    for bad in ("not base64!", base64.b64encode(b"hello").decode(), b64(Image.new("1", (5000, 5000)))):
+        with pytest.raises(ApiError):
+            ctl.set_lcd({"device": dev.key, "action": "image", "value": bad})
+    ctl.set_lcd({"device": dev.key, "action": "screen", "value": "liquid"})
+    assert ctl.state["lcd"][dev.key]["screen"] == "liquid" and os.path.exists(path)

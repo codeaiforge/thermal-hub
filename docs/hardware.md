@@ -25,7 +25,7 @@ Any device liquidctl 1.16 supports is detected; speed and lighting channels come
 
 | Device | Notes |
 |---|---|
-| NZXT Kraken 2023 / Elite | Pump 20–100 %, fan header 0–100 %, in-cooler curves, LCD brightness/rotation/liquid screen. No LED channels in liquidctl. Static images and GIFs are not supported on firmware 2.x |
+| NZXT Kraken 2023 / Elite | Pump 20–100 %, fan header 0–100 %, in-cooler curves, LCD brightness/rotation/liquid screen and static pictures (verified on firmware 2.0.0). No LED channels in liquidctl. Animated GIFs are not supported on firmware 2.x |
 | NZXT Kraken X53/X63/X73, Z53/Z63/Z73 | Pump (and fan on Z), in-cooler curves, `external` lighting |
 | NZXT 2023 RGB Controller | Lighting only (`led1`–`led3`, `sync`); it has no fan control |
 | NZXT Smart Device V2 / RGB & Fan Controller | Fixed fan duties (ThermalHub runs the curves), lighting |

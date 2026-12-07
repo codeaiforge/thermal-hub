@@ -383,7 +383,7 @@ const demo = (() => {
     if (path.startsWith("/api/history")) return demoHistory(+(new URLSearchParams(path.split("?")[1]).get("minutes") || 60));
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
-    else if (path === "/api/lcd") (st.settings.lcd[body.device] ||= {})[body.action] = body.value;
+    else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else l[body.action] = body.value; }
     else if (path === "/api/openrgb") { st.settings.openrgb[body.device] = { mode: body.mode, colors: body.colors, speed: body.speed }; st.orgbActive[body.device] = body.mode; }
     else if (path === "/api/presets") st.presets[body.name] = {};
     else if (path === "/api/schedule") st.schedule = body.rules;
@@ -911,13 +911,14 @@ function lcdCard(dev) {
   const remembered = +(store.get(memKey) || 0) || 60;
   const shown = isOn ? bright : remembered;
   const num = el("span", { class: "num" }, isOn ? bright + "%" : "off");
+  const tiltNum = el("span", { class: "num" }, (cur.tilt ?? 0) + "°");
   let t;
   const setBright = (v, msg, btn) => { if (v > 0) store.set(memKey, v); return apply("/api/lcd", { device: dev.key, action: "brightness", value: v }, msg, btn); };
   const toggle = el("button", { class: "switch" + (isOn ? " on" : ""), role: "switch", "aria-checked": String(isOn), "aria-label": "Screen on/off",
     onclick: ev => isOn ? setBright(0, "Screen off", ev.currentTarget) : setBright(remembered, "Screen on", ev.currentTarget) }, el("i"));
   return el("div", { class: "card" },
     el("h2", {}, "Pump screen", el("span", { class: "tag" }, dev.name), el("span", { style: "margin-left:auto" }, toggle)),
-    el("p", { class: "desc" }, isOn ? "Showing coolant temperature." : "Screen is off (brightness 0). Pump and fans are unaffected."),
+    el("p", { class: "desc" }, !isOn ? "Screen is off (brightness 0). Pump and fans are unaffected." : cur.screen === "image" ? "Showing your picture." : "Showing coolant temperature."),
     el("div", { class: "row" }, el("label", {}, "Brightness"),
       el("input", { type: "range", min: 5, max: 100, value: shown, oninput: ev => {
         num.textContent = ev.target.value + "%"; clearTimeout(t);
@@ -925,8 +926,27 @@ function lcdCard(dev) {
       } }), num),
     el("div", { class: "row" }, el("label", {}, "Rotation"),
       el("div", { class: "seg", style: "flex:1;margin:0" }, [0, 90, 180, 270].map(o => el("button", { class: (cur.orientation ?? 0) === o ? "on" : "", onclick: ev => apply("/api/lcd", { device: dev.key, action: "orientation", value: o }, `Rotated ${o}°`, ev.target) }, o + "°")))),
-    el("div", { class: "actions" }, el("span", { class: "note" }, "Use if the screen shows something else, e.g. after NZXT CAM."),
+    cur.screen !== "image" ? null : el("div", { class: "row" }, el("label", {}, "Tilt"),
+      el("input", { type: "range", min: -45, max: 45, value: cur.tilt ?? 0, "aria-label": "Picture tilt", oninput: ev => {
+        tiltNum.textContent = ev.target.value + "°"; clearTimeout(t);
+        t = setTimeout(() => apply("/api/lcd", { device: dev.key, action: "tilt", value: +ev.target.value }, "Picture tilted"), 500);
+      } }), tiltNum),
+    el("div", { class: "actions" }, el("span", { class: "note" }, "Pictures are cropped to a square. Tilt turns a picture for a pump head mounted at an angle."),
+      el("label", { class: "btn sm" }, "Upload picture", el("input", { type: "file", accept: "image/*", hidden: true, onchange: ev => lcdPicture(dev, ev.target) })),
       el("button", { class: "btn sm", onclick: ev => apply("/api/lcd", { device: dev.key, action: "screen", value: "liquid" }, "Liquid temperature screen restored", ev.target) }, "Reset display")));
+}
+
+// Crop to the centre square and shrink to 640 px in the browser, so uploads stay small; the
+// service fits it to the screen's exact size.
+async function lcdPicture(dev, input) {
+  const file = input.files[0]; input.value = "";
+  if (!file) return;
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { return toast("That file isn't a picture the browser can read", true); }
+  const s = Math.min(bmp.width, bmp.height), n = Math.min(640, s);
+  const c = document.createElement("canvas"); c.width = c.height = n;
+  c.getContext("2d").drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, n, n);
+  apply("/api/lcd", { device: dev.key, action: "image", value: c.toDataURL("image/jpeg", 0.92) }, "Picture sent to the pump screen", input.parentElement);
 }
 
 function renderControls() {

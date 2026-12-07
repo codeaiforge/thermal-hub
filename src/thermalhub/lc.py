@@ -192,3 +192,5 @@ class LcBackend:
             dev.drv.set_screen("lcd", "orientation", str(int(value)))
         elif action == "screen" and value == "liquid":
             dev.drv.set_screen("lcd", "liquid", None)
+        elif action == "image":  # value: path to a picture already fitted to the screen
+            dev.drv.set_screen("lcd", "static", value)

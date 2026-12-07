@@ -380,13 +380,8 @@ class Controller:
                         except Exception as e:
                             log.error("%s/%s: restore color failed: %s", dev.key, ch, e)
                 if dev.lcd:
-                    for action in ("brightness", "orientation", "screen"):
-                        v = self.state["lcd"].get(dev.key, {}).get(action)
-                        if v is not None:
-                            try:
-                                self.lc.set_lcd(dev, action, v)
-                            except Exception as e:
-                                log.error("%s/lcd %s restore failed: %s", dev.key, action, e)
+                    for err in self._restore_lcd(dev):
+                        log.error("%s/lcd restore failed: %s", dev.key, err)
             self.need_reconnect = False
             self.last_connect = time.monotonic()
             self.rev += 1
@@ -483,13 +478,80 @@ class Controller:
                     raise ApiError("orientation must be 0, 90, 180 or 270")
             elif action == "screen":
                 if value != "liquid":
-                    raise ApiError("only the 'liquid' screen is supported")
+                    raise ApiError("screen must be 'liquid'; upload a picture with action 'image'")
+            elif action == "image":
+                self._save_lcd_image(dev, value)
+                action, value = "screen", "image"
+            elif action == "tilt":  # for a pump head mounted at an angle; pictures only
+                value = int(value)
+                if not -45 <= value <= 45:
+                    raise ApiError("tilt must be -45 to 45 degrees")
             else:
-                raise ApiError("action must be brightness, orientation or screen")
-            self.lc.set_lcd(dev, action, value)
-            self.state["lcd"].setdefault(dev.key, {})[action] = value
+                raise ApiError("action must be brightness, orientation, screen, image or tilt")
+            lcd = self.state["lcd"].setdefault(dev.key, {})
+            lcd[action] = value
+            if action != "tilt":
+                self._set_lcd(dev, action, value)
+            if action in ("orientation", "tilt") and lcd.get("screen") == "image":
+                self._set_lcd(dev, "screen", "image")  # the picture is turned as it is sent
             self.save()
             return {action: value}
+
+    # ------------------------------------------------------------------ LCD pictures
+    MAX_IMAGE_PIXELS = 4096 * 4096
+
+    def _lcd_image(self, dev):
+        return os.path.join(os.path.dirname(self.cfg["state_file"]), f"lcd-{dev.key}.png")
+
+    def _save_lcd_image(self, dev, data):
+        """Check an uploaded picture (base64, or a data: URL), crop it to the screen and keep it,
+        so it can be sent again after a reconnect or a rotation."""
+        import base64
+        import binascii
+        import io
+
+        from PIL import Image, ImageOps
+
+        if not isinstance(data, str) or not data:
+            raise ApiError("image must be base64 data")
+        try:
+            raw = base64.b64decode(data.split(",", 1)[-1], validate=True)
+            im = Image.open(io.BytesIO(raw))
+            if im.width * im.height > self.MAX_IMAGE_PIXELS:  # checked before decoding the pixels
+                raise ApiError("image is too large (at most 4096 × 4096)")
+            im = ImageOps.exif_transpose(im).convert("RGB")
+        except ApiError:
+            raise
+        except (binascii.Error, OSError, ValueError, Image.DecompressionBombError):
+            raise ApiError("not an image ThermalHub can read (PNG, JPEG, GIF, WebP or BMP)") from None
+        size = tuple(getattr(dev.drv, "lcd_resolution", None) or (240, 240))
+        ImageOps.fit(im, size).save(self._lcd_image(dev))
+
+    def _set_lcd(self, dev, action, value):
+        if action == "screen" and value == "image":
+            path = self._lcd_image(dev)
+            tilt = self.state["lcd"].get(dev.key, {}).get("tilt") or 0
+            if tilt:
+                from PIL import Image
+
+                im = Image.open(path)
+                path = path[: -len(".png")] + "-tilted.png"
+                im.rotate(-tilt, resample=Image.Resampling.BICUBIC).save(path)  # positive = clockwise
+            self.lc.set_lcd(dev, "image", path)
+        else:
+            self.lc.set_lcd(dev, action, value)
+
+    def _restore_lcd(self, dev):
+        """Brightness, then rotation, then the screen, so a picture is sent the right way up."""
+        errors = []
+        for action in ("brightness", "orientation", "screen"):
+            v = self.state["lcd"].get(dev.key, {}).get(action)
+            if v is not None:
+                try:
+                    self._set_lcd(dev, action, v)
+                except Exception as e:
+                    errors.append(f"{action}: {e}")
+        return errors
 
     def set_openrgb(self, body):
         with self.lock:
@@ -549,11 +611,8 @@ class Controller:
                         self.lc.set_color(dev, ch, cfg)
                     except Exception as e:
                         errors.append(f"{dev.name} {ch}: {e}")
-                for action, v in self.state["lcd"].get(dev.key, {}).items():
-                    try:
-                        self.lc.set_lcd(dev, action, v)
-                    except Exception as e:
-                        errors.append(f"{dev.name} screen: {e}")
+                if dev.lcd:
+                    errors += [f"{dev.name} screen: {e}" for e in self._restore_lcd(dev)]
             if self.orgb.connected:
                 self._apply_openrgb()
             self.last_preset = name
