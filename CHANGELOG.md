@@ -6,6 +6,10 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-07
+
+Keeps the dashboard access token out of logs.
+
 ### Security
 
 - Setup prints the dashboard link, which contains the access token, only to a terminal. Package
@@ -59,6 +63,7 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/codeaiforge/thermal-hub/releases/tag/v0.1.0
