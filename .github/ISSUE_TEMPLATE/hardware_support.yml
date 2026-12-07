@@ -19,9 +19,8 @@ body:
   - type: textarea
     id: diagnose
     attributes:
-      label: Diagnose output
-      description: "`sudo -u thermalhub thermalhub --diagnose`"
-      render: text
+      label: Hardware report
+      description: "Paste the output of `sudo -u thermalhub thermalhub --report`. It contains no token, hostname or IP address."
     validations:
       required: true
   - type: textarea

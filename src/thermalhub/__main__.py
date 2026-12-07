@@ -3,7 +3,7 @@
 """
 ThermalHub — fan, pump and RGB control for Linux, with a web dashboard.
 
-Run:  thermalhub [--config PATH] [--diagnose | --release] [-v]
+Run:  thermalhub [--config PATH] [--diagnose | --report | --release] [-v]
 
 Backends
   liquidctl   AIO coolers and fan/RGB controllers (NZXT Kraken, Corsair, Aquacomputer, …)
@@ -92,16 +92,17 @@ def main():
     ap.add_argument("--version", action="version", version="%(prog)s " + __version__)
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--diagnose", action="store_true", help="check device access and exit")
+    ap.add_argument("--report", action="store_true", help="print a hardware report to paste into an issue and exit")
     ap.add_argument("--release", action="store_true", help="hand every channel back to safe control and exit")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     cfg = load_config(args.config)
 
-    if args.diagnose:
+    if args.diagnose or args.report:
         logging.getLogger().setLevel(logging.WARNING)
-        from thermalhub.diagnose import diagnose
+        from thermalhub.diagnose import diagnose, report
 
-        return diagnose(find_devices, cfg)
+        return (report if args.report else diagnose)(find_devices, cfg)
 
     from thermalhub.controller import Controller
 

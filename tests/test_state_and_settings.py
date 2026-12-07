@@ -105,3 +105,15 @@ def test_openrgb_first_try_right_after_boot(monkeypatch):
     monkeypatch.setattr(time, "monotonic", lambda: 12.0)  # 12 s after boot, less than RETRY
     b = OrgbBackend({"enabled": True})
     assert b.ensure() and b.client is not None
+
+
+def test_hardware_report_is_paste_ready_and_has_no_token(hwmon, cfg, capsys):
+    import liquidctl
+
+    from thermalhub.diagnose import report
+
+    report(liquidctl.find_liquidctl_devices, cfg)
+    out = capsys.readouterr().out
+    assert out.startswith("**ThermalHub ") and "| liquidctl |" in out
+    assert "```text" in out and "NZXT Kraken 2023" in out
+    assert cfg["token"] not in out

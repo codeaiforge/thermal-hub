@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 dependencies = ["liquidctl==1.16.0", "openrgb-python==0.3.8", "nvidia-ml-py==13.615.71"]
 keywords = ["fan-control", "liquidctl", "openrgb", "hwmon", "nzxt", "aio", "linux"]
 classifiers = [
-  "Development Status :: 5 - Production/Stable",
+  "Development Status :: 3 - Alpha",
   "Environment :: Web Environment",
   "Intended Audience :: End Users/Desktop",
   "Operating System :: POSIX :: Linux",

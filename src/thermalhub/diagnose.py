@@ -98,3 +98,59 @@ def diagnose(find_liquidctl_devices, cfg):
     else:
         for dev in d["devices"]:
             print(f"   {dev['name']} ({dev['type']}): {len(dev['modes'])} modes")
+
+
+def report(find_liquidctl_devices, cfg):
+    """Paste-ready Markdown for a Hardware support issue: system and versions, then --diagnose.
+    Holds no token, hostname or IP address."""
+    import contextlib
+    import io
+    import platform
+    from importlib import metadata
+
+    from . import __version__
+
+    def ver(pkg):
+        try:
+            return metadata.version(pkg)
+        except Exception:
+            return "not installed"
+
+    try:
+        distro = platform.freedesktop_os_release().get("PRETTY_NAME", "?")
+    except OSError:
+        distro = "?"
+    board = " ".join(filter(None, (read_text(f"/sys/class/dmi/id/board_{k}") for k in ("vendor", "name")))) or "?"
+    cpu = next(
+        (ln.split(":", 1)[1].strip() for ln in (read_text("/proc/cpuinfo") or "").splitlines() if ln.startswith("model name")),
+        "?",
+    )
+    nvidia = "none"
+    try:
+        import pynvml
+
+        pynvml.nvmlInit()
+        d = pynvml.nvmlSystemGetDriverVersion()
+        nvidia = d.decode() if isinstance(d, bytes) else d
+    except Exception:
+        pass
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        diagnose(find_liquidctl_devices, cfg)
+    print(f"""**ThermalHub {__version__}** on {distro}, kernel {platform.release()}
+
+| | |
+|---|---|
+| Board | {board} |
+| CPU | {cpu} |
+| NVIDIA driver | {nvidia} |
+| liquidctl | {ver("liquidctl")} |
+| openrgb-python | {ver("openrgb-python")} |
+| Python | {platform.python_version()} |
+
+<details><summary>Diagnose output</summary>
+
+```text
+{buf.getvalue().rstrip()}
+```
+</details>""")

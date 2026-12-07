@@ -8,10 +8,16 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- `thermalhub --report`: a paste-ready hardware report (system, versions, diagnose output) for
+  the Hardware support issue form; docs/hardware.md lists the hardware verified so far (#11).
 - A curve can follow the hottest or the average of several sensors (`max:a|b`, `avg:a|b`); if any
   of them stops reporting, the fans run at 100 % (#8).
 - Per-curve hysteresis (°C) and response time (s), ignored where the curve reaches its floor or
   100 %; the defaults keep the previous behaviour (#9).
+
+### Changed
+
+- Package metadata says *Alpha* instead of *Production/Stable* while ThermalHub is 0.x (#11).
 
 ## [0.1.2] — 2026-12-07
 
