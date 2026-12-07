@@ -53,7 +53,7 @@ contents:
     dst: /usr/bin/thermalhub
     type: symlink
   - src: /opt/thermalhub/setup/install.sh
-    dst: /usr/sbin/thermalhub-setup
+    dst: /usr/bin/thermalhub-setup  # not /usr/sbin: on Arch (and Fedora 42+) it is a symlink to /usr/bin
     type: symlink
   # system integration
   - src: ./packaging/systemd/thermalhub.service
