@@ -24,7 +24,7 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
   <img src="docs/images/mobile.png" width="200" alt="ThermalHub on a phone">
 </p>
 
-<p align="center"><b><a href="https://codeaiforge.github.io/thermal-hub/?demo">Try the live demo</a></b> (simulated hardware, runs in your browser)</p>
+<sub>Screenshots use the built-in demo mode with simulated hardware.</sub>
 
 ## Contents
 
