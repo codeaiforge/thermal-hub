@@ -10,7 +10,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 - Kraken LCD pictures: **Upload picture** on the Pump screen card crops a picture to the screen and
   shows it; it is sent again after reconnects and when the rotation changes, and **Tilt** turns it
-  by up to 45° for a pump head mounted at an angle. Verified on a Kraken
+  by up to 45° for a pump head mounted at an angle.
+- Kraken LCD sensor screens: **Sensors** shows one to three temperatures, coloured cool to hot;
+  several pages make a carousel, and a page can be your picture. When ThermalHub stops, the
+  cooler's own coolant screen comes back instead of numbers that no longer update.
+- A preview of the pump screen on its card: the last frame sent, in a circle like the screen. Verified on a Kraken
   2023 with firmware 2.0.0, which the docs wrongly listed as unable to show static images (#18).
 
 ## [0.3.0] — 2026-12-07

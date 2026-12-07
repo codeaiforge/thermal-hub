@@ -91,6 +91,11 @@ def make_handler(ctl, cfg):
                     return self._send(200, ctl.get_history(self._minutes(q), cols or None))
                 if method == "GET" and path == "/api/history.csv":
                     return self._send(200, body=ctl.history_csv(self._minutes(q)).encode(), ctype="text/csv; charset=utf-8")
+                if method == "GET" and path == "/api/lcd/preview":
+                    png = ctl.lcd_preview((q.get("device") or [""])[0])
+                    if png is None:
+                        return self._send(404, {"error": "no picture on this screen"})
+                    return self._send(200, body=png, ctype="image/png")
                 if method == "GET" and path == "/metrics":
                     return self._send(200, body=ctl.metrics().encode(), ctype="text/plain; version=0.0.4; charset=utf-8")
                 if method == "POST":

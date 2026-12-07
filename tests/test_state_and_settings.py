@@ -1,5 +1,7 @@
 """Persistence, migration from nzxt-bridge, dashboard settings and presets."""
 
+import time
+
 import pytest
 
 from thermalhub.controller import migrate_v1
@@ -256,7 +258,8 @@ def test_lcd_picture_is_fitted_kept_and_resent(make_controller):
         "screen": "image"
     }
     path = ctl._lcd_image(dev)
-    assert Image.open(path).size == (240, 240) and ("screen", "static", path) in liquidctl.CALLS
+    assert Image.open(path).size == (240, 240) and ("screen", "static", ctl._lcd_sent(dev)) in liquidctl.CALLS
+    assert ctl.lcd_preview(dev.key) == open(ctl._lcd_sent(dev), "rb").read()
     assert ctl.state["lcd"][dev.key]["screen"] == "image"
 
     liquidctl.CALLS.clear()
@@ -270,7 +273,7 @@ def test_lcd_picture_is_fitted_kept_and_resent(make_controller):
     liquidctl.CALLS.clear()
     ctl.set_lcd({"device": dev.key, "action": "tilt", "value": 20})
     sent = liquidctl.CALLS[-1][2]
-    assert liquidctl.CALLS == [("screen", "static", sent)] and sent.endswith("-tilted.png")
+    assert liquidctl.CALLS == [("screen", "static", sent)] and sent.endswith("-sent.png")
     assert Image.open(sent).getpixel((2, 2)) == (0, 0, 0)  # corner turned away
     with pytest.raises(ApiError):
         ctl.set_lcd({"device": dev.key, "action": "tilt", "value": 60})
@@ -280,3 +283,34 @@ def test_lcd_picture_is_fitted_kept_and_resent(make_controller):
             ctl.set_lcd({"device": dev.key, "action": "image", "value": bad})
     ctl.set_lcd({"device": dev.key, "action": "screen", "value": "liquid"})
     assert ctl.state["lcd"][dev.key]["screen"] == "liquid" and os.path.exists(path)
+
+
+def test_lcd_sensor_screens_carousel_and_release(make_controller):
+    import liquidctl
+    import pytest
+
+    from thermalhub.util import ApiError
+
+    ctl = make_controller()
+    dev = next(d for d in ctl.lc.devices.values() if d.lcd)
+    liquid = f"liquid:{dev.key}"
+    with pytest.raises(ApiError, match="unknown sensor"):
+        ctl.set_lcd({"device": dev.key, "action": "sensors", "value": {"pages": [["nope"]]}})
+    with pytest.raises(ApiError, match="picture first"):
+        ctl.set_lcd({"device": dev.key, "action": "sensors", "value": {"pages": [["image"]]}})
+
+    liquidctl.CALLS.clear()
+    pages = {"pages": [[liquid], ["cpu", liquid]], "seconds": 10}
+    ctl.set_lcd({"device": dev.key, "action": "sensors", "value": pages})
+    assert [c[1] for c in liquidctl.CALLS] == ["static"] and ctl.lcd_preview(dev.key)  # drawn at once
+
+    liquidctl.CALLS.clear()
+    page = int(time.time() // 10) % 2
+    ctl._run_lcd(dev, now=page * 10 + 1)  # same page, same values: nothing sent
+    assert liquidctl.CALLS == []
+    ctl._run_lcd(dev, now=(1 - page) * 10 + 1)  # next page of the carousel
+    assert [c[1] for c in liquidctl.CALLS] == ["static"]
+
+    liquidctl.CALLS.clear()
+    ctl.release(clean=True)  # numbers that stop updating would mislead
+    assert ("screen", "liquid", None) in liquidctl.CALLS

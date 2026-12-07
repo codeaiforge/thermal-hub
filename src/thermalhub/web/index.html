@@ -57,6 +57,14 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .seg button{flex:1;border:0;background:transparent;padding:7px 8px;border-radius:7px;cursor:pointer;color:var(--muted);font-size:13px;white-space:nowrap}
 .seg button.on{background:#2a303a;color:var(--text);font-weight:600}
 .row{display:flex;align-items:center;gap:10px;margin:8px 0;flex-wrap:wrap}
+.lcdtop{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+.lcdprev{width:104px;height:104px;flex:none;border-radius:50%;background:#000;border:3px solid #2a303a;overflow:hidden;display:grid;place-items:center}
+.lcdprev img{width:100%;height:100%;display:block}
+.lcdprev span{font-size:11px;color:var(--muted);text-align:center;padding:12px;line-height:1.3}
+.lcdpages{border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin-bottom:10px}
+.lcdpages .slots{flex:1;min-width:0;display:grid;gap:6px}
+.lcdpages .secs{display:flex;align-items:center;gap:6px}
+.lcdpages .secs input{flex:none;width:4.5em}
 .row label{color:var(--muted);font-size:12.5px;min-width:64px}
 input[type=range]{flex:1;accent-color:var(--accent);min-width:120px;height:28px}
 .num{font-variant-numeric:tabular-nums;min-width:46px;text-align:right;font-weight:600}
@@ -383,7 +391,7 @@ const demo = (() => {
     if (path.startsWith("/api/history")) return demoHistory(+(new URLSearchParams(path.split("?")[1]).get("minutes") || 60));
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
-    else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else l[body.action] = body.value; }
+    else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else if (body.action === "sensors") Object.assign(l, { screen: "sensors", sensors: body.value }); else l[body.action] = body.value; }
     else if (path === "/api/openrgb") { st.settings.openrgb[body.device] = { mode: body.mode, colors: body.colors, speed: body.speed }; st.orgbActive[body.device] = body.mode; }
     else if (path === "/api/presets") st.presets[body.name] = {};
     else if (path === "/api/schedule") st.schedule = body.rules;
@@ -453,6 +461,7 @@ async function poll(forceControls = false) {
       if (forceControls) for (const k in edits) delete edits[k];
       lastRev = S.rev; lastKeys = keys; renderControls();
     } else updateReadouts();
+    refreshPreviews();
   } catch (e) {
     if (!DEMO) setConn("bad", "Offline");
   }
@@ -912,13 +921,29 @@ function lcdCard(dev) {
   const shown = isOn ? bright : remembered;
   const num = el("span", { class: "num" }, isOn ? bright + "%" : "off");
   const tiltNum = el("span", { class: "num" }, (cur.tilt ?? 0) + "°");
+  const ek = "lcd:" + dev.key, ed = edits[ek];
+  const screen = ed ? "sensors" : cur.screen || "liquid";
   let t;
   const setBright = (v, msg, btn) => { if (v > 0) store.set(memKey, v); return apply("/api/lcd", { device: dev.key, action: "brightness", value: v }, msg, btn); };
   const toggle = el("button", { class: "switch" + (isOn ? " on" : ""), role: "switch", "aria-checked": String(isOn), "aria-label": "Screen on/off",
     onclick: ev => isOn ? setBright(0, "Screen off", ev.currentTarget) : setBright(remembered, "Screen on", ev.currentTarget) }, el("i"));
+  const upload = el("input", { type: "file", accept: "image/*", hidden: true, onchange: ev => lcdPicture(dev, ev.target) });
+  const what = !isOn ? "Screen is off (brightness 0). Pump and fans are unaffected."
+    : { image: "Showing your picture.", sensors: (cur.sensors?.pages?.length > 1 ? `Sensor screens, ${cur.sensors.pages.length} pages of ${cur.sensors.seconds} s each.` : "Sensor screen.") + " The coolant screen comes back when ThermalHub stops." }[cur.screen] || "Coolant temperature, drawn by the cooler itself.";
+  const modes = [["liquid", "Coolant"], ["image", "Picture"], ["sensors", "Sensors"]];
+  const pick = (m, btn) => {
+    if (m === "liquid") return apply("/api/lcd", { device: dev.key, action: "screen", value: "liquid" }, "Coolant temperature screen", btn);
+    if (m === "image") return upload.click();
+    edits[ek] = { pages: (cur.sensors?.pages || [[S.sources?.[0]?.id]]).map(p => [...p]), seconds: cur.sensors?.seconds || 10 };
+    renderControls();
+  };
   return el("div", { class: "card" },
     el("h2", {}, "Pump screen", el("span", { class: "tag" }, dev.name), el("span", { style: "margin-left:auto" }, toggle)),
-    el("p", { class: "desc" }, !isOn ? "Screen is off (brightness 0). Pump and fans are unaffected." : cur.screen === "image" ? "Showing your picture." : "Showing coolant temperature."),
+    el("div", { class: "lcdtop" },
+      el("div", { class: "lcdprev", title: "What the screen shows" }, el("img", { "data-lcd": dev.key, alt: "Pump screen preview", hidden: true }), el("span", {}, "Coolant temperature")),
+      el("p", { class: "desc", style: "margin:0" }, what)),
+    el("div", { class: "seg" }, modes.map(([m, label]) => el("button", { class: screen === m ? "on" : "", onclick: ev => pick(m, ev.target) }, label))),
+    ed ? sensorEditor(dev, ed) : null,
     el("div", { class: "row" }, el("label", {}, "Brightness"),
       el("input", { type: "range", min: 5, max: 100, value: shown, oninput: ev => {
         num.textContent = ev.target.value + "%"; clearTimeout(t);
@@ -926,14 +951,52 @@ function lcdCard(dev) {
       } }), num),
     el("div", { class: "row" }, el("label", {}, "Rotation"),
       el("div", { class: "seg", style: "flex:1;margin:0" }, [0, 90, 180, 270].map(o => el("button", { class: (cur.orientation ?? 0) === o ? "on" : "", onclick: ev => apply("/api/lcd", { device: dev.key, action: "orientation", value: o }, `Rotated ${o}°`, ev.target) }, o + "°")))),
-    cur.screen !== "image" ? null : el("div", { class: "row" }, el("label", {}, "Tilt"),
+    cur.screen === "image" || cur.screen === "sensors" ? el("div", { class: "row" }, el("label", {}, "Tilt"),
       el("input", { type: "range", min: -45, max: 45, value: cur.tilt ?? 0, "aria-label": "Picture tilt", oninput: ev => {
         tiltNum.textContent = ev.target.value + "°"; clearTimeout(t);
-        t = setTimeout(() => apply("/api/lcd", { device: dev.key, action: "tilt", value: +ev.target.value }, "Picture tilted"), 500);
-      } }), tiltNum),
-    el("div", { class: "actions" }, el("span", { class: "note" }, "Pictures are cropped to a square. Tilt turns a picture for a pump head mounted at an angle."),
-      el("label", { class: "btn sm" }, "Upload picture", el("input", { type: "file", accept: "image/*", hidden: true, onchange: ev => lcdPicture(dev, ev.target) })),
-      el("button", { class: "btn sm", onclick: ev => apply("/api/lcd", { device: dev.key, action: "screen", value: "liquid" }, "Liquid temperature screen restored", ev.target) }, "Reset display")));
+        t = setTimeout(() => apply("/api/lcd", { device: dev.key, action: "tilt", value: +ev.target.value }, "Screen tilted"), 500);
+      } }), tiltNum) : null,
+    el("div", { class: "actions" }, el("span", { class: "note" }, "Pictures are cropped to a square. Tilt straightens a pump head mounted at an angle."),
+      el("label", { class: "btn sm" }, "Upload picture", upload)));
+}
+
+// Pages of 1-3 sensors (or your picture); more than one page makes a carousel.
+function sensorEditor(dev, ed) {
+  const srcs = S.sources || [];
+  const slot = (p, i) => el("select", { "aria-label": `Page ${p + 1} sensor ${i + 1}`, onchange: ev => {
+      const page = ed.pages[p], v = ev.target.value;
+      if (v === "image") ed.pages[p] = ["image"]; else if (!v) page.splice(i, 1); else { if (page[0] === "image") page.length = 0; page[i] = v; }
+      renderControls();
+    } },
+    i > 0 ? el("option", { value: "" }, "—") : null,
+    i === 0 ? el("option", { value: "image", selected: ed.pages[p][0] === "image" }, "Your picture") : null,
+    srcs.map(s => el("option", { value: s.id, selected: ed.pages[p][i] === s.id }, s.label)));
+  return el("div", { class: "lcdpages" },
+    ed.pages.map((page, p) => el("div", { class: "row" }, el("label", {}, ed.pages.length > 1 ? `Page ${p + 1}` : "Show"),
+      el("div", { class: "slots" }, [0, 1, 2].filter(i => i === 0 || (page[0] !== "image" && i <= page.length)).map(i => slot(p, i))),
+      ed.pages.length > 1 ? el("button", { class: "btn sm", "aria-label": `Remove page ${p + 1}`, onclick: () => { ed.pages.splice(p, 1); renderControls(); } }, "×") : null)),
+    el("div", { class: "row" },
+      ed.pages.length < 6 ? el("button", { class: "btn sm", onclick: () => { ed.pages.push([srcs[0]?.id]); renderControls(); } }, "Add page") : null,
+      ed.pages.length > 1 ? el("label", { class: "secs" }, "Each page", el("input", { type: "number", min: 3, max: 60, value: ed.seconds, onchange: ev => (ed.seconds = +ev.target.value) }), " s") : null,
+      el("span", { style: "margin-left:auto" }),
+      el("button", { class: "btn sm", onclick: () => { delete edits["lcd:" + dev.key]; renderControls(); } }, "Cancel"),
+      el("button", { class: "btn sm primary", onclick: ev => apply("/api/lcd", { device: dev.key, action: "sensors", value: { pages: ed.pages.map(p => p.filter(Boolean)), seconds: ed.seconds } }, "Sensor screen on", ev.target) }, "Show on screen")));
+}
+
+// The preview shows the last frame the service sent; it is fetched only when a new one went out.
+async function refreshPreviews() {
+  for (const img of document.querySelectorAll("img[data-lcd]")) {
+    const f = S.lcd_frames?.[img.dataset.lcd], ph = img.nextElementSibling;
+    if (!f) { img.hidden = true; ph.hidden = false; continue; }
+    if (img.dataset.frame === String(f)) continue;
+    img.dataset.frame = String(f);
+    try {
+      const r = await fetch("/api/lcd/preview?device=" + encodeURIComponent(img.dataset.lcd), { headers: { Authorization: "Bearer " + token } });
+      if (!r.ok) continue;
+      const old = img.src; img.src = URL.createObjectURL(await r.blob()); if (old) URL.revokeObjectURL(old);
+      img.hidden = false; ph.hidden = true;
+    } catch {}
+  }
 }
 
 // Crop to the centre square and shrink to 640 px in the browser, so uploads stay small; the

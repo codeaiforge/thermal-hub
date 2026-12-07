@@ -106,6 +106,9 @@ class Controller:
         self.last_preset = None
         self.calibrating = {}  # {channel id: progress text} while a calibration runs
         self.last_calibration_error = None
+        self.lcd_frames = {}  # device key -> frames sent, so the dashboard knows to refresh its preview
+        self.lcd_shown = {}  # device key -> (page, values) last drawn, to send only on a change
+        self.lcd_sent_at = {}  # device key -> monotonic time of the last sensor frame
         self.sleep = time.sleep  # tests replace it
         self.mqtt = None
         self.power_profile = None
@@ -478,10 +481,14 @@ class Controller:
                     raise ApiError("orientation must be 0, 90, 180 or 270")
             elif action == "screen":
                 if value != "liquid":
-                    raise ApiError("screen must be 'liquid'; upload a picture with action 'image'")
+                    raise ApiError("screen must be 'liquid'; use action 'image' or 'sensors' for the others")
             elif action == "image":
                 self._save_lcd_image(dev, value)
                 action, value = "screen", "image"
+            elif action == "sensors":
+                lcd = self.state["lcd"].setdefault(dev.key, {})
+                lcd["sensors"] = self._check_sensor_pages(dev, value)
+                action, value = "screen", "sensors"
             elif action == "tilt":  # for a pump head mounted at an angle; pictures only
                 value = int(value)
                 if not -45 <= value <= 45:
@@ -492,13 +499,14 @@ class Controller:
             lcd[action] = value
             if action != "tilt":
                 self._set_lcd(dev, action, value)
-            if action in ("orientation", "tilt") and lcd.get("screen") == "image":
-                self._set_lcd(dev, "screen", "image")  # the picture is turned as it is sent
+            if action in ("orientation", "tilt") and lcd.get("screen") in ("image", "sensors"):
+                self._set_lcd(dev, "screen", lcd["screen"])  # the picture is turned as it is sent
             self.save()
             return {action: value}
 
     # ------------------------------------------------------------------ LCD pictures
     MAX_IMAGE_PIXELS = 4096 * 4096
+    LCD_MIN_GAP = 5  # seconds between sensor frames that only update values
 
     def _lcd_image(self, dev):
         return os.path.join(os.path.dirname(self.cfg["state_file"]), f"lcd-{dev.key}.png")
@@ -527,19 +535,94 @@ class Controller:
         size = tuple(getattr(dev.drv, "lcd_resolution", None) or (240, 240))
         ImageOps.fit(im, size).save(self._lcd_image(dev))
 
+    def _check_sensor_pages(self, dev, v):
+        """{"pages": [[source id, ...up to 3] or ["image"], ...up to 6], "seconds": 3-60}"""
+        if not isinstance(v, dict) or not isinstance(v.get("pages"), list) or not 1 <= len(v["pages"]) <= 6:
+            raise ApiError("sensors needs 1 to 6 pages")
+        known = {s["id"] for s in self.sources()}
+        pages = []
+        for p in v["pages"]:
+            if not isinstance(p, list) or not 1 <= len(p) <= 3:
+                raise ApiError("a page shows 1 to 3 sensors, or your picture")
+            if p == ["image"]:
+                if not os.path.exists(self._lcd_image(dev)):
+                    raise ApiError("upload a picture first")
+            elif not all(isinstance(s, str) and s in known for s in p):
+                raise ApiError(f"unknown sensor in {p}")
+            pages.append(list(p))
+        seconds = int(v.get("seconds") or 10)
+        if not 3 <= seconds <= 60:
+            raise ApiError("seconds per page must be 3 to 60")
+        return {"pages": pages, "seconds": seconds}
+
+    def _lcd_sent(self, dev):
+        return self._lcd_image(dev)[: -len(".png")] + "-sent.png"
+
+    def _send_frame(self, dev, im):
+        """Tilt, keep as the dashboard's preview, and send to the screen."""
+        from PIL import Image
+
+        tilt = self.state["lcd"].get(dev.key, {}).get("tilt") or 0
+        if tilt:
+            im = im.rotate(-tilt, resample=Image.Resampling.BICUBIC)  # positive = clockwise
+        path = self._lcd_sent(dev)
+        im.save(path)
+        self.lc.set_lcd(dev, "image", path)
+        self.lcd_frames[dev.key] = self.lcd_frames.get(dev.key, 0) + 1
+
     def _set_lcd(self, dev, action, value):
         if action == "screen" and value == "image":
-            path = self._lcd_image(dev)
-            tilt = self.state["lcd"].get(dev.key, {}).get("tilt") or 0
-            if tilt:
-                from PIL import Image
+            from PIL import Image
 
-                im = Image.open(path)
-                path = path[: -len(".png")] + "-tilted.png"
-                im.rotate(-tilt, resample=Image.Resampling.BICUBIC).save(path)  # positive = clockwise
-            self.lc.set_lcd(dev, "image", path)
+            self._send_frame(dev, Image.open(self._lcd_image(dev)))
+        elif action == "screen" and value == "sensors":
+            self.lcd_shown.pop(dev.key, None)
+            self._run_lcd(dev)
         else:
             self.lc.set_lcd(dev, action, value)
+            if action == "screen":  # back to the cooler's own screen: no preview
+                self.lcd_frames[dev.key] = None
+
+    def lcd_preview(self, key):
+        """The last frame sent to a screen (PNG bytes), or None when the cooler draws its own."""
+        with self.lock:
+            dev = self.lc.devices.get(key)
+            if not dev or not self.lcd_frames.get(key):
+                return None
+            try:
+                with open(self._lcd_sent(dev), "rb") as f:
+                    return f.read()
+            except OSError:
+                return None
+
+    def _run_lcd(self, dev, now=None):
+        """Sensor screens: draw the current page and send it when the page or a value changes."""
+        from PIL import Image
+
+        from .lcdscreen import render, short_label
+
+        cfg = self.state["lcd"].get(dev.key, {}).get("sensors")
+        if not cfg:
+            return
+        now = time.time() if now is None else now
+        i = int(now // cfg["seconds"]) % len(cfg["pages"])
+        page = cfg["pages"][i]
+        if page == ["image"]:
+            shown = (i, "image")
+        else:
+            srcs = {s["id"]: s for s in self.sources()}
+            vals = [(short_label(srcs.get(s, {"id": s})), srcs.get(s, {}).get("value")) for s in page]
+            shown = (i, tuple((label, None if t is None else round(t)) for label, t in vals))
+        last = self.lcd_shown.get(dev.key)
+        if shown == last:
+            return
+        if last and last[0] == i and time.monotonic() - self.lcd_sent_at.get(dev.key, 0) < self.LCD_MIN_GAP:
+            return  # same page, new values: a send takes about 1 s, so not more often than this
+        size = tuple(getattr(dev.drv, "lcd_resolution", None) or (240, 240))
+        im = Image.open(self._lcd_image(dev)) if page == ["image"] else render(vals, size)
+        self._send_frame(dev, im)
+        self.lcd_shown[dev.key] = shown
+        self.lcd_sent_at[dev.key] = time.monotonic()
 
     def _restore_lcd(self, dev):
         """Brightness, then rotation, then the screen, so a picture is sent the right way up."""
@@ -710,6 +793,7 @@ class Controller:
                 "channels": chans,
                 "sources": self.sources(),
                 "devices": [d.describe() for d in self.lc.devices.values()],
+                "lcd_frames": self.lcd_frames,
                 "failed": self.lc.failed,
                 "nvidia": None if not self.nv or self.nv.ok else self.nv.reason,
                 "openrgb": self.orgb.describe(),
@@ -934,6 +1018,12 @@ class Controller:
                 self._check_stalls()
                 self._record()
                 self._run_schedule()
+                for dev in self.lc.devices.values():
+                    if dev.lcd and self.state["lcd"].get(dev.key, {}).get("screen") == "sensors":
+                        try:
+                            self._run_lcd(dev)
+                        except Exception as e:
+                            log.warning("%s: sensor screen: %s", dev.key, e)
                 if self.orgb.ensure():
                     self._apply_openrgb()
             self.stop.wait(self.cfg["poll_interval"])
@@ -1237,6 +1327,12 @@ class Controller:
             self.state["clean_stop"] = clean
             for ch in self.channels().values():
                 self._release_channel(ch)
+            for dev in self.lc.devices.values():
+                if dev.lcd and self.state["lcd"].get(dev.key, {}).get("screen") == "sensors":
+                    try:  # numbers that stop updating would mislead: the cooler's own screen instead
+                        self.lc.set_lcd(dev, "screen", "liquid")
+                    except Exception as e:
+                        log.warning("%s: could not restore the coolant screen: %s", dev.key, e)
             try:
                 self.save()
             except Exception as e:

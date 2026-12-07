@@ -42,7 +42,9 @@ liquidctl device, refreshes temperature sources and smooths them (fast rise, slo
 evaluates each `curve` channel and writes only when the duty changes by ≥ 2 points. It then
 checks every tachometer for stalls, stores a history sample every 10 s (24 h in memory, also
 published over MQTT when enabled) and fires preset rules whose time or power profile has just
-been reached. A fan being calibrated is skipped by the curves and stall checks. Devices that fail
+been reached. A pump screen on Sensors is redrawn when its carousel page turns or a shown
+temperature changes by a degree, at most every 5 s for value changes, since each frame takes
+about a second to send. A fan being calibrated is skipped by the curves and stall checks. Devices that fail
 are re-initialised; failed devices are retried every 60 s.
 
 ```mermaid
@@ -62,6 +64,7 @@ sequenceDiagram
     A-->>L: stall: banner, journal, webhook
     L->>L: every 10 s: history sample, MQTT state
     L->>L: preset rules: time reached or power profile changed
+    L->>D: sensor screen: send a new frame if the page or a value changed
     L->>D: connect OpenRGB if needed, apply saved lighting
   end
 ```

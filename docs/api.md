@@ -64,7 +64,8 @@ curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of
 | Method | Path | Body |
 |---|---|---|
 | POST | `/api/color` | `{"device", "channel": "sync"\|"led1"…, "mode", "colors": ["#rrggbb"], "speed": "slowest"…"fastest", "direction": "forward"\|"backward"}` |
-| POST | `/api/lcd` | `{"device", "action": "brightness"\|"orientation"\|"screen"\|"image"\|"tilt", "value"}`. `screen` takes `"liquid"`; `image` takes a picture as base64 or a `data:` URL (PNG, JPEG, GIF, WebP, BMP; up to 4096 × 4096 and a 4 MB request), cropped to the screen and sent again after reconnects and rotations; `tilt` (−45 to 45, clockwise) turns the picture for a pump head mounted at an angle |
+| POST | `/api/lcd` | `{"device", "action": "brightness"\|"orientation"\|"screen"\|"image"\|"sensors"\|"tilt", "value"}`. `screen` takes `"liquid"`; `image` takes a picture as base64 or a `data:` URL (PNG, JPEG, GIF, WebP, BMP; up to 4096 × 4096 and a 4 MB request), cropped to the screen and sent again after reconnects and rotations; `sensors` takes `{"pages": [[source id, …up to 3] or ["image"], …up to 6], "seconds": 3–60}`: drawn by the service, a carousel when there is more than one page, and replaced by the coolant screen when ThermalHub stops; `tilt` (−45 to 45, clockwise) turns pictures and sensor screens for a pump head mounted at an angle |
+| GET | `/api/lcd/preview?device=<key>` | PNG of the last frame sent to that screen; 404 while the cooler shows its own coolant screen. `lcd_frames` in `/api/state` counts frames per device, so a client fetches it only when it changes |
 | POST | `/api/openrgb` | `{"device": "<index>:<name>", "mode", "colors": ["#rrggbb"], "speed": 0-100}` |
 
 ## Presets
