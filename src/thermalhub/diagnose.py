@@ -12,6 +12,7 @@ def diagnose(find_liquidctl_devices, cfg):
     """Print what the service user can see and do. Run as: sudo -u thermalhub <venv python> bridge.py --diagnose"""
     import grp
     import pwd
+    import time
     import traceback
 
     print(f"user: {pwd.getpwuid(os.getuid()).pw_name}  groups: {[grp.getgrgid(g).gr_name for g in os.getgroups()]}")
@@ -46,23 +47,26 @@ def diagnose(find_liquidctl_devices, cfg):
         drivers = []
     for drv in drivers:
         print(f"\n-- {drv.description}")
-        try:
-            drv.connect()
-            for k, v, u in drv.initialize(direct_access=True) or []:
-                print(f"   init   {k}: {v} {u}")
-            for k, v, u in drv.get_status(direct_access=True) or []:
-                print(f"   status {k}: {v} {u}")
-            print(f"   speed channels: {list((getattr(drv, '_speed_channels', {}) or {}).keys())}")
-            print(f"   color channels: {list((getattr(drv, '_color_channels', {}) or {}).keys())}")
-            print("   OK")
-        except Exception:
-            print("   FAILED:")
-            traceback.print_exc()
-        finally:
+        for attempt in (1, 2):  # a running service polling the same device can steal a reply
             try:
-                drv.disconnect()
+                drv.connect()
+                lines = [f"   init   {k}: {v} {u}" for k, v, u in drv.initialize(direct_access=True) or []]
+                lines += [f"   status {k}: {v} {u}" for k, v, u in drv.get_status(direct_access=True) or []]
+                print("\n".join(lines))
+                print(f"   speed channels: {list((getattr(drv, '_speed_channels', {}) or {}).keys())}")
+                print(f"   color channels: {list((getattr(drv, '_color_channels', {}) or {}).keys())}")
+                print("   OK")
+                break
             except Exception:
-                pass
+                if attempt == 2:
+                    print("   FAILED:")
+                    traceback.print_exc()
+                time.sleep(1)
+            finally:
+                try:
+                    drv.disconnect()
+                except Exception:
+                    pass
 
     print("\n== hwmon PWM (motherboard / AMD GPU) ==")
     from .hwmon import HwmonBackend
