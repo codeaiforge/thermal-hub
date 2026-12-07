@@ -249,12 +249,23 @@ elif [ "$OPENRGB" = 1 ]; then
   elif pm_has openrgb; then
     pm_install openrgb openrgb openrgb openrgb && ORGB="$(command -v openrgb)" && ok "installed from your distribution"
   elif command -v flatpak >/dev/null; then
-    note "not in your distribution's repositories; installing from Flathub"
-    flatpak install -y --noninteractive --system flathub org.openrgb.OpenRGB >/dev/null 2>&1 \
-      && ORGB="flatpak run org.openrgb.OpenRGB" && ok "installed from Flathub"
-    RULES="$(find /var/lib/flatpak/app/org.openrgb.OpenRGB -name '60-openrgb.rules' 2>/dev/null | head -1 || true)"
-    if [ -n "$RULES" ]; then install -m 0644 "$RULES" /etc/udev/rules.d/60-openrgb.rules && udevadm control --reload && udevadm trigger && ok "OpenRGB device rules"
-    else warn "OpenRGB's udev rules were not found in the Flatpak; some RGB devices may be inaccessible"; fi
+    if flatpak info --system org.openrgb.OpenRGB >/dev/null 2>&1; then
+      ORGB="flatpak run org.openrgb.OpenRGB"; ok "already installed from Flathub"
+    else
+      note "not in your distribution's repositories; installing from Flathub"
+      flatpak install -y --noninteractive --system flathub org.openrgb.OpenRGB >/dev/null 2>&1 \
+        && ORGB="flatpak run org.openrgb.OpenRGB" && ok "installed from Flathub"
+    fi
+    # The Flatpak ships no udev rules; since 1.0 OpenRGB prints the rules for its own version
+    # (https://openrgb.org/udev). Without them it cannot open USB RGB devices, and some of its
+    # detectors then crash it.
+    RULES_TMP="$(mktemp)"
+    if flatpak run org.openrgb.OpenRGB --print-udev-rules > "$RULES_TMP" 2>/dev/null && grep -q 'OpenRGB udev rules' "$RULES_TMP"; then
+      install -D -m 0644 "$RULES_TMP" /etc/udev/rules.d/60-openrgb.rules && udevadm control --reload && udevadm trigger && ok "OpenRGB device rules"
+    else
+      warn "OpenRGB did not print its udev rules; some RGB devices may be inaccessible (see https://openrgb.org/udev)"
+    fi
+    rm -f "$RULES_TMP"
   fi
   if [ -z "$ORGB" ]; then
     warn "could not install OpenRGB automatically — get it from https://openrgb.org, then run: sudo thermalhub-setup"
@@ -267,6 +278,9 @@ elif [ "$OPENRGB" = 1 ]; then
       cat > "$UNIT_USER/openrgb-server.service" <<UNIT
 [Unit]
 Description=OpenRGB SDK server (used by ThermalHub)
+# Give up after repeated crashes instead of restarting OpenRGB forever.
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 ExecStart=$ORGB --server --server-port 6742 --noautoconnect
@@ -283,7 +297,10 @@ UNIT
         "${UCTL[@]}" restart openrgb-server.service 2>/dev/null || true
         # OpenRGB writes its detector list on first start; switch every NZXT detector off so it never
         # touches devices liquidctl already drives (two programs on one controller collide).
-        OCONF="$UHOME/.config/OpenRGB/OpenRGB.json"
+        case "$ORGB" in
+          flatpak*) OCONF="$UHOME/.var/app/org.openrgb.OpenRGB/config/OpenRGB/OpenRGB.json" ;;
+          *)        OCONF="$UHOME/.config/OpenRGB/OpenRGB.json" ;;
+        esac
         for _ in $(seq 1 20); do [ -s "$OCONF" ] && grep -q '"detectors"' "$OCONF" && break; sleep 1; done
         if [ -s "$OCONF" ] && python3 "$APP/libexec/openrgb-detectors.py" "$OCONF" NZXT; then
           chown "$USER_DESKTOP": "$OCONF"
