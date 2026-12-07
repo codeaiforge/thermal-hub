@@ -8,7 +8,7 @@ import logging
 import mimetypes
 import os
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .util import ApiError
 
@@ -51,7 +51,13 @@ def make_handler(ctl, cfg):
             except json.JSONDecodeError:
                 raise ApiError("invalid JSON") from None
 
-        def _api(self, method, path):
+        def _minutes(self, q):
+            m = int(float((q.get("minutes") or ["60"])[0]))
+            if not 1 <= m <= 24 * 60:
+                raise ApiError("minutes must be 1-1440")
+            return m
+
+        def _api(self, method, path, query=""):
             if path == "/api/health":
                 return self._send(200, {"ok": True})
             if not self._authed():
@@ -61,6 +67,14 @@ def make_handler(ctl, cfg):
                     return self._send(200, ctl.snapshot())
                 if method == "GET" and path == "/api/settings":
                     return self._send(200, ctl.get_settings())
+                q = parse_qs(query)
+                if method == "GET" and path == "/api/history":
+                    cols = [c for c in ",".join(q.get("cols", [])).split(",") if c]
+                    return self._send(200, ctl.get_history(self._minutes(q), cols or None))
+                if method == "GET" and path == "/api/history.csv":
+                    return self._send(200, body=ctl.history_csv(self._minutes(q)).encode(), ctype="text/csv; charset=utf-8")
+                if method == "GET" and path == "/metrics":
+                    return self._send(200, body=ctl.metrics().encode(), ctype="text/plain; version=0.0.4; charset=utf-8")
                 if method == "POST":
                     body = self._body()
                     routes = {
@@ -106,10 +120,10 @@ def make_handler(ctl, cfg):
                 self._send(200, body=f.read(), ctype=ctype)
 
         def do_GET(self):
-            path = urlparse(self.path).path
-            if path.startswith("/api/"):
-                return self._api("GET", path)
-            return self._static(path)
+            u = urlparse(self.path)
+            if u.path.startswith("/api/") or u.path == "/metrics":
+                return self._api("GET", u.path, u.query)
+            return self._static(u.path)
 
         def do_POST(self):
             return self._api("POST", urlparse(self.path).path)

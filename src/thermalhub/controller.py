@@ -10,6 +10,7 @@ import threading
 import time
 import urllib.request
 
+from .history import History, prometheus
 from .hwmon import HwmonBackend
 from .lc import LcBackend
 from .nvidia import NvBackend
@@ -96,6 +97,8 @@ class Controller:
         self.spun = set()  # channels seen spinning: empty headers (always 0 rpm) never alert
         self.stall_since = {}
         self.alerts = {}
+        self.readings = {}  # {channel id: {"rpm", "duty"}} from the last poll
+        self.history = History()
         if not self.cpu_path:
             log.warning("no CPU temperature sensor found; CPU curves will run at 100%")
 
@@ -581,6 +584,7 @@ class Controller:
                 r = ch.read()
             except Exception:
                 continue
+            self.readings[ch.id] = r
             rpm, duty = r.get("rpm"), r.get("duty")
             if rpm is None:
                 continue  # no tachometer
@@ -607,6 +611,26 @@ class Controller:
                     log.info("%s: spinning again", ch.id)
                     self._notify({**a, "state": "cleared", "message": f"Spinning again: {ch.label} ({ch.group})"})
                     self.rev += 1
+
+    def _record(self, now=None):
+        vals = {f"temp:{k}": v for k, v in self.src_values.items()}
+        for cid, r in self.readings.items():
+            vals[f"rpm:{cid}"], vals[f"duty:{cid}"] = r.get("rpm"), r.get("duty")
+        self.history.add(time.time() if now is None else now, vals)
+
+    def get_history(self, minutes, cols=None):
+        with self.lock:
+            return self.history.query(minutes, cols)
+
+    def history_csv(self, minutes):
+        with self.lock:
+            return self.history.csv(minutes)
+
+    def metrics(self):
+        with self.lock:
+            chans = self.channels()
+            labels = {cid: f"{ch.group} · {ch.label}" for cid, ch in chans.items()}
+            return prometheus(self.sources(), dict(self.readings), labels, self.alerts)
 
     def _notify(self, alert):
         url = self.cfg.get("alert_webhook")
@@ -656,6 +680,7 @@ class Controller:
                         except Exception as e:
                             log.error("%s: curve write failed: %s", ch.id, e)
                 self._check_stalls()
+                self._record()
                 if self.orgb.ensure():
                     self._apply_openrgb()
             self.stop.wait(self.cfg["poll_interval"])

@@ -6,6 +6,12 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- History kept by the service: one sample every 10 s for 24 h of temperatures, rpm and duty. The
+  chart shows 10 min, 1 h or 24 h and survives reloads, **CSV** downloads it, and the new
+  `/api/history`, `/api/history.csv` and Prometheus `/metrics` endpoints serve it (#13).
+
 ## [0.2.0] — 2026-12-07
 
 Catches up with what comparable tools offer: curves from several sensors, tunable smoothing, stall

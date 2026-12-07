@@ -45,6 +45,9 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;min-width:0;display:flex;flex-direction:column}
 .card.wide{grid-column:1/-1}
 .card h2{font-size:14px;margin:0 0 2px;font-weight:650;display:flex;align-items:center;gap:8px}
+.card h2 .rng{display:inline-flex;margin:0 0 0 auto;padding:2px;font-weight:500}
+.card h2 .rng button{padding:3px 9px;font-size:12px;flex:none}
+.card h2 #histCsv{margin-left:6px}
 .card h2 .tag{font-size:11px;color:var(--muted);font-weight:500;background:var(--panel2);border:1px solid var(--line);padding:1px 7px;border-radius:99px}
 .card .desc{color:var(--muted);font-size:12.5px;margin:0 0 12px}
 .read{display:flex;gap:16px;margin:6px 0 12px;font-variant-numeric:tabular-nums}
@@ -179,7 +182,7 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
 
   <section class="grid" id="grid">
     <div class="card wide">
-      <h2>Temperatures <span class="tag">last 10 min</span></h2>
+      <h2>Temperatures <span class="seg rng" id="histRange"></span><button class="btn sm" id="histCsv" title="Download the history as CSV">CSV</button></h2>
       <div class="legend"><span><i class="sw" style="background:var(--liquid)"></i>Liquid</span><span><i class="sw" style="background:var(--cpu)"></i>CPU</span></div>
       <canvas class="chart" id="chart"></canvas>
     </div>
@@ -301,10 +304,20 @@ const demo = (() => {
     { name: "Spectrum Cycle", per_led: false, mode_colors: false, colors_min: 0, colors_max: 0, has_speed: true },
     { name: "Off", per_led: false, mode_colors: false, colors_min: 0, colors_max: 0, has_speed: false },
   ];
+  const demoCpu = s => 52 + 14 * Math.sin(s / 23) + 4 * Math.sin(s / 3.1);
+  const demoLiquid = s => 33 + 3 * Math.sin(s / 60);
+  function demoHistory(minutes) {
+    const now = Date.now(), step = Math.max(10, minutes * 60 / 300), rows = [];
+    for (let t = now - minutes * 60000; t <= now; t += step * 1000) {
+      const s = (t - st.t0) / 1000;
+      rows.push([Math.round(t / 1000), +demoCpu(s).toFixed(1), +demoLiquid(s).toFixed(1)]);
+    }
+    return { columns: ["t", "temp:cpu", `temp:liquid:${KR}`], rows };
+  }
   function snapshot() {
     const s = (Date.now() - st.t0) / 1000;
-    const cpu = 52 + 14 * Math.sin(s / 23) + 4 * Math.sin(s / 3.1);
-    const liquid = 33 + 3 * Math.sin(s / 60);
+    const cpu = demoCpu(s);
+    const liquid = demoLiquid(s);
     const gpu = 47 + 9 * Math.sin(s / 31);
     const src = { cpu, [`liquid:${KR}`]: liquid, "nv:0": gpu, "hwt:nvme.nvme0:temp1": 41.9, [`hwt:${MB}:temp1`]: 33 };
     const channels = CH.map(c => {
@@ -363,6 +376,7 @@ const demo = (() => {
     await new Promise(r => setTimeout(r, 120));
     const body = opts.body ? JSON.parse(opts.body) : {};
     if (path === "/api/state") return snapshot();
+    if (path.startsWith("/api/history")) return demoHistory(+(new URLSearchParams(path.split("?")[1]).get("minutes") || 60));
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
     else if (path === "/api/lcd") (st.settings.lcd[body.device] ||= {})[body.action] = body.value;
@@ -385,7 +399,7 @@ const demo = (() => {
     st.rev++;
     return { ok: true, result: body };
   }
-  return { call };
+  return { call, demoHistory };
 })();
 
 /* ------------------------------------------------------------------ api */
@@ -455,7 +469,7 @@ function renderKpis() {
   $("#kFanDuty").textContent = fd != null ? `${Math.round(fd)}% duty` : "duty";
   const now = Date.now();
   hist.push({ t: now, liquid, cpu });
-  while (hist.length && now - hist[0].t > 600000) hist.shift();
+  while (hist.length && now - hist[0].t > histMin * 60000) hist.shift();
   drawChart();
 }
 
@@ -501,6 +515,33 @@ function renderSystem() {
 }
 
 /* ------------------------------------------------------------------ chart */
+let histMin = +(store.get("thermalhub.histMin") || 10);
+const HIST_RANGES = [[10, "10 min"], [60, "1 h"], [1440, "24 h"]];
+// Kept by the service (24 h, one sample per 10 s), so the chart survives reloads; live points are added on top.
+async function loadHistory() {
+  $("#histRange").replaceChildren(...HIST_RANGES.map(([m, t]) => el("button", { class: m === histMin ? "on" : "",
+    onclick: () => { histMin = m; store.set("thermalhub.histMin", m); loadHistory(); } }, t)));
+  try {
+    const h = await api(`/api/history?minutes=${histMin}&cols=temp:cpu,temp:liquid:`);
+    const ci = h.columns.indexOf("temp:cpu"), li = h.columns.findIndex(c => c.startsWith("temp:liquid:"));
+    hist.length = 0;
+    for (const r of h.rows) hist.push({ t: r[0] * 1000, cpu: ci > 0 ? r[ci] : null, liquid: li > 0 ? r[li] : null });
+  } catch {}  // older service without history: the chart fills from live readings
+  drawChart();
+}
+$("#histCsv").onclick = async () => {
+  try {
+    let text;
+    if (DEMO) { const h = demo.demoHistory(1440); text = [h.columns, ...h.rows].map(r => r.join(",")).join("\n") + "\n"; }
+    else {
+      const r = await fetch("/api/history.csv?minutes=1440", { headers: { Authorization: "Bearer " + token } });
+      if (!r.ok) throw new Error(r.status === 401 ? "Token rejected" : r.statusText);
+      text = await r.text();
+    }
+    const a = el("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: `thermalhub-${new Date().toISOString().slice(0, 16).replace(":", "")}.csv` });
+    document.body.append(a); a.click(); a.remove();
+  } catch (e) { toast(e.message, true); }
+};
 function drawChart() {
   const c = $("#chart"), dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight;
@@ -510,14 +551,15 @@ function drawChart() {
   const vals = hist.flatMap(p => [p.liquid, p.cpu]).filter(v => v != null);
   if (!vals.length) return;
   let lo = Math.floor(Math.min(...vals) / 5) * 5 - 5, hi = Math.ceil(Math.max(...vals) / 5) * 5 + 5;
-  const L = 34, R = 8, T = 6, B = 18, now = Date.now(), span = 600000;
+  const L = 34, R = 8, T = 6, B = 18, now = Date.now(), span = histMin * 60000;
   const x = t => L + (w - L - R) * (1 - (now - t) / span), y = v => T + (h - T - B) * (1 - (v - lo) / (hi - lo));
   g.font = "10px system-ui"; g.fillStyle = "#8a93a0"; g.strokeStyle = "#232830"; g.lineWidth = 1;
   const step = (hi - lo) > 40 ? 20 : 10;
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
     g.beginPath(); g.moveTo(L, y(v) + .5); g.lineTo(w - R, y(v) + .5); g.stroke(); g.fillText(v + "°", 4, y(v) + 3);
   }
-  for (let m = 0; m <= 10; m += 5) g.fillText(m ? `-${m}m` : "now", x(now - m * 60000) - (m ? 12 : 18), h - 4);
+  for (const f of [0, 0.5, 1]) { const m = histMin * f, lbl = !m ? "now" : m >= 60 ? `-${m / 60}h` : `-${m}m`;
+    g.fillText(lbl, x(now - m * 60000) - (m ? (f === 1 ? 0 : 12) : 18), h - 4); }
   for (const [key, color] of [["liquid", "#3fb8e8"], ["cpu", "#ff8a3d"]]) {
     g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath(); let started = false;
     for (const p of hist) { if (p[key] == null) { started = false; continue; } const X = x(p.t), Y = y(p[key]); started ? g.lineTo(X, Y) : g.moveTo(X, Y); started = true; }
@@ -1002,6 +1044,7 @@ $("#presetSave").onclick = async ev => {
   if (!DEMO && !token) showToken();
   if (!DEMO && "serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
   await poll(true);
+  loadHistory();
   setInterval(poll, 2000);
 })();
 </script>

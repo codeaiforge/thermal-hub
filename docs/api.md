@@ -12,6 +12,13 @@ Base URL `http://<host>:8420`. Every endpoint except `/api/health` requires
 | GET | `/api/health` | `{"ok": true}` (no token) |
 | GET | `/api/state` | Everything the dashboard shows (below) |
 | GET | `/api/settings` | Editable settings, defaults, metadata and the setup checklist |
+| GET | `/api/history?minutes=60&cols=temp:cpu,rpm:` | Samples kept by the service (one per 10 s, 24 h): `{"columns": ["t", …], "rows": [[unix time, …], …]}`. `minutes` is 1–1440; `cols` keeps columns that equal or start with the given names |
+| GET | `/api/history.csv?minutes=1440` | The same as CSV |
+| GET | `/metrics` | Prometheus text: `thermalhub_temperature_celsius`, `thermalhub_fan_rpm`, `thermalhub_fan_duty_percent`, `thermalhub_alerts_active` |
+
+History columns are `temp:<source id>`, `rpm:<channel id>` and `duty:<channel id>`. History is
+kept in memory, so it starts again when the service restarts. `/metrics` needs the token like
+every other route; in Prometheus use `authorization: {credentials: <token>}` in the scrape config.
 
 `/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
 note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl

@@ -53,6 +53,8 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
 - **Dashboard.** Installable web app (PWA) for desktop and phone with live temperatures and
   history, a system panel (per-core CPU load, memory, network, disk, all sensors), presets and a
   demo mode.
+- **History.** The service keeps 24 h of temperatures, speeds and duties: the chart shows 10 min,
+  1 h or 24 h, **CSV** downloads it, and `/metrics` serves it to Prometheus.
 - **Settings.** Safety limits, fallback curves, sensors, backends, OpenRGB and the access token
   can be changed from the dashboard. A setup checklist shows what is missing and how to fix it.
 - **Automated setup.** The installer loads your fan-controller driver, writes udev rules and
