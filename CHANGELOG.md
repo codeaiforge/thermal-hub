@@ -6,6 +6,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-07
+
+Closes the P1 milestone: history, Home Assistant, automatic presets, safer remote access and fan
+calibration.
+
 ### Added
 
 - Fan calibration: **Calibrate** in a fan's editor measures duty → rpm, where it stops and where it
@@ -23,6 +28,14 @@ All notable changes to ThermalHub are documented here. The format follows
 - History kept by the service: one sample every 10 s for 24 h of temperatures, rpm and duty. The
   chart shows 10 min, 1 h or 24 h and survives reloads, **CSV** downloads it, and the new
   `/api/history`, `/api/history.csv` and Prometheus `/metrics` endpoints serve it (#13).
+
+### Fixed
+
+- The self-signed HTTPS certificate names only the address in the dashboard link, not every
+  address on the PC (Docker and VM bridges included).
+- The setup check retries a cooler once when the running service reads its reply first, instead
+  of printing a liquidctl traceback.
+- Calibration refuses to start when the CPU is already above 75 °C, instead of aborting part-way.
 
 ## [0.2.0] — 2026-12-07
 
@@ -104,7 +117,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.0...v0.1.1

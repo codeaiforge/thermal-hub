@@ -10,12 +10,14 @@ devices only. Reports of real hardware are very welcome: run
 | Device | Interface | Version | What was checked |
 |---|---|---|---|
 | NZXT Kraken 2023 (firmware 2.0.0) | liquidctl | 0.1.1 | Floors (pump 60 %, fan 20 %), Fixed duties reached, curve monotonicity, in-cooler fallback curve on clean stop and after `kill -9` |
+| NZXT Kraken 2023 (firmware 2.0.0) | liquidctl | 0.3.0 | Calibration stops when the CPU passes 85 °C and restores the fan's curve; pump calibration refused |
 | NZXT 2023 RGB Controller | liquidctl | 0.1.0 | Detected, lighting channels `led1`–`led3` and `sync` listed |
 | MSI MPG Z490 Gaming Plus (Nuvoton NCT6687D) | hwmon, `nct6683` | 0.1.1 | Detected, fan speeds read; headers correctly read-only (needs the out-of-tree `nct6687d` driver for control) |
 | MSI Mystic Light (same board) | OpenRGB 1.1 Flatpak | 0.1.0 | Detected through the SDK server |
 | GeForce GTX 1060 6GB (driver 580) | NVML, `--nvidia-control` | 0.1.1 | Floor (25 %), Fixed duty reached, handed back to the driver on clean stop and after `kill -9` |
 
-All on Linux Mint 22.3, kernel 6.8. The 13 checks are in the 0.1.1 release notes.
+All on Linux Mint 22.3, kernel 6.8. The 13 checks are in the 0.1.1 release notes. 0.3.0 also
+checked HTTPS through the installer and power-profile preset rules inside the service on this PC.
 
 ## AIO coolers and controllers (liquidctl)
 
