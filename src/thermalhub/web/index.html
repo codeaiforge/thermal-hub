@@ -77,6 +77,8 @@ input[type=text],input[type=password],input[type=number],input[type=time]{color-
 .btn.primary:disabled{opacity:.5;cursor:default}
 .btn.sm{padding:5px 9px;font-size:12.5px}
 .btn.danger{color:var(--bad)}
+.btn.icon{padding:0;width:30px;height:30px;display:inline-grid;place-items:center;color:var(--muted);flex:none}
+.btn.icon:hover{color:var(--bad);border-color:var(--bad)}
 .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:auto;padding-top:12px;align-items:center}
 .actions .note{margin-right:auto;color:var(--muted);font-size:12px}
 .curve{width:100%;height:auto;display:block;touch-action:none;user-select:none;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
@@ -239,6 +241,8 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
 <script>
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
+const TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+const delBtn = (label, onclick) => { const b = el("button", { class: "btn icon", "aria-label": label, title: label, onclick }); b.innerHTML = TRASH; return b; };
 const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -550,7 +554,7 @@ function renderSchedule() {
       S.power_profile ? ` (now: ${PROFILE_LABEL[S.power_profile] || S.power_profile}).` : " (power profiles need power-profiles-daemon)."),
     ...rules.map((r, i) => el("div", { class: "preset" },
       el("span", {}, r.at ? `At ${r.at}` : `On ${PROFILE_LABEL[r.profile] || r.profile}`, " → ", el("b", {}, r.preset)),
-      el("button", { class: "btn sm danger", title: "Remove", onclick: () => save(rules.filter((_, j) => j !== i)) }, "✕"))),
+      delBtn("Remove rule", () => save(rules.filter((_, j) => j !== i))))),
     el("div", { class: "row" },
       el("select", { style: "flex:none", onchange: ev => { schedDraft.kind = ev.target.value; renderSchedule(); } },
         [["at", "At"], ["profile", "On power profile"]].map(([k, t]) => el("option", { value: k, selected: k === schedDraft.kind }, t))),
@@ -976,7 +980,7 @@ function sensorEditor(dev, ed) {
   return el("div", { class: "lcdpages" },
     ed.pages.map((page, p) => el("div", { class: "row" }, el("label", {}, ed.pages.length > 1 ? `Page ${p + 1}` : "Show"),
       el("div", { class: "slots" }, [0, 1, 2].filter(i => i === 0 || (page[0] !== "image" && i <= page.length)).map(i => slot(p, i))),
-      ed.pages.length > 1 ? el("button", { class: "btn sm", "aria-label": `Remove page ${p + 1}`, onclick: () => { ed.pages.splice(p, 1); renderControls(); } }, "×") : null)),
+      ed.pages.length > 1 ? delBtn(`Remove page ${p + 1}`, () => { ed.pages.splice(p, 1); renderControls(); }) : null)),
     el("div", { class: "row" },
       ed.pages.length < 6 ? el("button", { class: "btn sm", onclick: () => { ed.pages.push([srcs[0]?.id]); renderControls(); } }, "Add page") : null,
       ed.pages.length > 1 ? el("label", { class: "secs" }, "Each page", el("input", { type: "number", min: 3, max: 60, value: ed.seconds, onchange: ev => (ed.seconds = +ev.target.value) }), " s") : null,
@@ -1037,7 +1041,7 @@ function renderControls() {
   // presets
   $("#presetList").replaceChildren(...(S.presets.length ? S.presets.map(n => el("div", { class: "preset" }, el("span", {}, n),
     el("button", { class: "btn sm primary", onclick: async ev => { ev.target.disabled = true; try { const r = await api("/api/presets/apply", "POST", { name: n }); toast(r.result?.errors?.length ? "Applied with errors: " + r.result.errors.join("; ") : `“${n}” applied`, !!r.result?.errors?.length); await poll(true); } catch (e) { toast(e.message, true); } ev.target.disabled = false; } }, "Apply"),
-    el("button", { class: "btn sm danger", title: "Delete", onclick: async ev => { const b = ev.currentTarget; if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Delete?"; setTimeout(() => { delete b.dataset.armed; b.textContent = "✕"; }, 3000); return; } try { await api("/api/presets/" + encodeURIComponent(n), "DELETE"); await poll(true); } catch (e) { toast(e.message, true); } } }, "✕")))
+    delBtn(`Delete preset ${n}`, async ev => { const b = ev.currentTarget; if (!b.dataset.armed) { b.dataset.armed = "1"; b.className = "btn sm danger"; b.textContent = "Delete?"; setTimeout(() => { delete b.dataset.armed; b.className = "btn icon"; b.innerHTML = TRASH; }, 3000); return; } try { await api("/api/presets/" + encodeURIComponent(n), "DELETE"); await poll(true); } catch (e) { toast(e.message, true); } })))
     : [el("div", { class: "empty" }, "No presets yet.")]));
   renderSchedule();
   // devices
