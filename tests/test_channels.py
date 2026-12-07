@@ -239,6 +239,8 @@ def test_calibration_finds_stop_and_start(make_controller):
 
 
 def test_calibration_keeps_aio_floor_refuses_pumps_and_aborts_when_hot(make_controller):
+    import threading
+
     import pytest
 
     from thermalhub.util import ApiError
@@ -255,7 +257,14 @@ def test_calibration_keeps_aio_floor_refuses_pumps_and_aborts_when_hot(make_cont
     assert min(seen) >= ctl.floor(fan) and ctl.state["calibration"]["lc:nzxt-kraken-2023:fan"]["stops_at"] is None
     ch = ctl.channels()[NCT2]
     _fake_fan(ch)
-    ctl.src_values["cpu"] = 90
-    _run_calibration(ctl, NCT2)
+    ctl.src_values["cpu"] = 80
+    with pytest.raises(ApiError, match="idle"):
+        ctl.calibrate({"id": NCT2})  # already hot: refused up front
+    ctl.src_values["cpu"] = 50
+    ctl.sleep = lambda s: ctl.src_values.update(cpu=90)  # heats up part-way
+    before = set(threading.enumerate())
+    ctl.calibrate({"id": NCT2})
+    for t in set(threading.enumerate()) - before:
+        t.join(5)
     assert NCT2 not in ctl.state["calibration"] and "CPU" in ctl.last_calibration_error["error"]
     assert st  # fake fan state kept for the AIO channel

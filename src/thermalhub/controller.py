@@ -685,6 +685,9 @@ class Controller:
                 raise ApiError(f"{ch.label} has no speed sensor")
             if self.calibrating:
                 raise ApiError("a calibration is already running", 409)
+            cpu = self.src_values.get("cpu")
+            if cpu is not None and cpu > self.CAL_MAX_CPU - 10:  # it would abort part-way
+                raise ApiError(f"the CPU is at {cpu:.0f} °C; calibrate when the PC is idle", 409)
             self.calibrating[ch.id] = "starting"
             self.rev += 1
         threading.Thread(target=self._calibrate, args=(ch,), name="calibrate", daemon=True).start()
