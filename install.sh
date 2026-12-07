@@ -403,7 +403,8 @@ if [ "$TLS" = 1 ]; then
   else
     if [ ! -s "$ETC/tls.crt" ] || [ ! -s "$ETC/tls.key" ]; then
       SAN="DNS:$(hostname),DNS:localhost,IP:127.0.0.1"
-      for a in $(hostname -I 2>/dev/null || true); do SAN="$SAN,IP:$a"; done
+      ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"  # the address the dashboard link uses, not every bridge
+      [ -n "$ip" ] && SAN="$SAN,IP:$ip"
       openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
         -subj "/CN=$(hostname)" -addext "subjectAltName=$SAN" -keyout "$ETC/tls.key" -out "$ETC/tls.crt" 2>/dev/null
       chown root:"$SVC_USER" "$ETC/tls.key" "$ETC/tls.crt"; chmod 0640 "$ETC/tls.key"; chmod 0644 "$ETC/tls.crt"
