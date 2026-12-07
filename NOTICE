@@ -18,6 +18,7 @@ ThermalHub installs the following components into its own Python environment. Bi
   liquidctl        GPL-3.0-or-later   https://github.com/liquidctl/liquidctl
   openrgb-python   GPL-3.0            https://github.com/jath03/openrgb-python
   nvidia-ml-py     BSD-3-Clause       https://pypi.org/project/nvidia-ml-py/
+  paho-mqtt        EPL-2.0 OR BSD-3-Clause  https://github.com/eclipse-paho/paho.mqtt.python
   hidapi (cython-hidapi)  BSD-3-Clause / GPL-3.0 (dual)  https://github.com/trezor/cython-hidapi
   pyusb            BSD-3-Clause       https://github.com/pyusb/pyusb
   pillow           MIT-CMU (HPND)     https://python-pillow.github.io/

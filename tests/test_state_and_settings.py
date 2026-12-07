@@ -170,3 +170,63 @@ def test_schedule_applies_presets_on_time_and_power_profile(make_controller, mon
     assert ctl.state["channels"][nct]["duty"] == 90
     ctl.delete_preset("Loud")
     assert ctl.state["schedule"] == [{"at": "22:00", "preset": "Quiet"}]
+
+
+def test_mqtt_discovery_state_and_preset_select(make_controller, cfg):
+    import json
+
+    from paho.mqtt import client as fake
+
+    from thermalhub.settings import editable_view
+
+    cfg["mqtt"] = {
+        "enabled": True,
+        "host": "broker.lan",
+        "port": 1883,
+        "username": "ha",
+        "password": "s3cret",
+        "tls": False,
+        "discovery_prefix": "homeassistant",
+    }
+    ctl = make_controller()
+    nct = "hw:nct6798.hwmon1:pwm1"
+    ctl.set_channel({"id": nct, "mode": "fixed", "duty": 40})
+    ctl.save_preset({"name": "Quiet"})
+    ctl.start_mqtt()
+    c = fake.LAST[-1]
+    assert c.target == ("broker.lan", 1883) and c.auth == ("ha", "s3cret") and c.will[1] == "offline"
+    c.fake_connect()
+    node = ctl.mqtt.node
+    assert f"thermalhub/{node}/preset/set" in c.subscribed
+    topics = {t: p for t, p, _ in c.published}
+    assert topics[f"thermalhub/{node}/status"] == "online"
+    cpu = json.loads(topics[f"homeassistant/sensor/{node}/temp-cpu/config"])
+    assert cpu["device_class"] == "temperature" and cpu["state_topic"] == f"thermalhub/{node}/state"
+    assert json.loads(topics[f"homeassistant/select/{node}/preset/config"])["options"] == ["Quiet"]
+    ctl._check_stalls(now=0)
+    ctl._record(now=1000)
+    state = json.loads([p for t, p, _ in c.published if t.endswith("/state")][-1])
+    assert state["temp:cpu"] == 52.0 and f"rpm:{nct}" in state and state["alerts"] == 0
+    ctl.set_channel({"id": nct, "mode": "fixed", "duty": 90})
+    c.fake_message(f"thermalhub/{node}/preset/set", "Quiet")  # Home Assistant picks the preset
+    assert ctl.state["channels"][nct]["duty"] == 40 and ctl.last_preset == "Quiet"
+    ctl.save_preset({"name": "Loud"})
+    ctl._record(now=1010)  # the next sample re-announces the select with the new option
+    sel = [p for t, p, _ in c.published if t == f"homeassistant/select/{node}/preset/config"][-1]
+    assert json.loads(sel)["options"] == ["Loud", "Quiet"]
+    assert editable_view(cfg)["mqtt"]["password"] == "********"  # never sent to the dashboard
+
+
+def test_mqtt_settings_start_the_bridge_and_keep_the_password(make_controller):
+    from paho.mqtt import client as fake
+
+    ctl = make_controller()
+    assert ctl.mqtt is None
+    ctl.update_settings({"mqtt": {"enabled": True, "host": "broker.lan", "username": "ha", "password": "s3cret"}})
+    assert ctl.mqtt and fake.LAST[-1].auth == ("ha", "s3cret")
+    ctl.update_settings({"mqtt": {"port": 1884, "password": "********"}})  # the dashboard sends the mask back
+    assert fake.LAST[-1].target == ("broker.lan", 1884) and fake.LAST[-1].auth == ("ha", "s3cret")
+    with pytest.raises(ApiError):
+        ctl.update_settings({"mqtt": {"host": "bad host;rm"}})
+    ctl.update_settings({"mqtt": {"enabled": False}})
+    assert ctl.mqtt is None

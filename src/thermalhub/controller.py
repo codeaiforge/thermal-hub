@@ -103,6 +103,8 @@ class Controller:
         self.readings = {}  # {channel id: {"rpm", "duty"}} from the last poll
         self.history = History()
         self.clock = None  # last "HH:MM" seen by the scheduler
+        self.last_preset = None
+        self.mqtt = None
         self.power_profile = None
         self.power_checked = float("-inf")
         if not self.cpu_path:
@@ -541,6 +543,7 @@ class Controller:
                         errors.append(f"{dev.name} screen: {e}")
             if self.orgb.connected:
                 self._apply_openrgb()
+            self.last_preset = name
             self.save()
         return {"applied": name, "errors": errors}
 
@@ -640,6 +643,7 @@ class Controller:
                 "presets": sorted(self.state["presets"]),
                 "alerts": list(self.alerts.values()),
                 "schedule": self.state["schedule"],
+                "mqtt": self.mqtt.describe() if self.mqtt else {"enabled": False},
                 "power_profile": self.power_profile,
                 "reconnecting": self.need_reconnect,
                 "system": self.sysmon.data,
@@ -683,11 +687,28 @@ class Controller:
                     self._notify({**a, "state": "cleared", "message": f"Spinning again: {ch.label} ({ch.group})"})
                     self.rev += 1
 
-    def _record(self, now=None):
+    def current_values(self):
         vals = {f"temp:{k}": v for k, v in self.src_values.items()}
         for cid, r in self.readings.items():
             vals[f"rpm:{cid}"], vals[f"duty:{cid}"] = r.get("rpm"), r.get("duty")
-        self.history.add(time.time() if now is None else now, vals)
+        return vals
+
+    def _record(self, now=None):
+        """Store a history sample every history.STEP s; MQTT publishes the same samples."""
+        vals = self.current_values()
+        if self.history.add(time.time() if now is None else now, vals) and self.mqtt:
+            self.mqtt.publish_state(vals)
+
+    def start_mqtt(self):
+        if self.mqtt:
+            self.mqtt.stop()
+            self.mqtt = None
+        m = self.cfg.get("mqtt") or {}
+        if m.get("enabled") and m.get("host"):
+            from .mqtt import MqttBridge
+
+            self.mqtt = MqttBridge(self, m)
+            self.mqtt.start()
 
     def get_history(self, minutes, cols=None):
         with self.lock:
@@ -796,7 +817,7 @@ class Controller:
             clean = validate(patch, self.cfg, self._cpu_chips())
             over = load_overrides(self.cfg["settings_file"])
             for k, v in clean.items():
-                if k in ("openrgb", "fallback_curves"):
+                if k in ("openrgb", "fallback_curves", "mqtt"):
                     over[k] = {**over.get(k, {}), **v}
                     self.cfg[k] = {**self.cfg[k], **v}
                 else:
@@ -882,6 +903,8 @@ class Controller:
             elif self.cfg["nvidia"] and not self.nv:
                 self.nv = NvBackend()
                 self.start_static()
+        if "mqtt" in changed:
+            self.start_mqtt()
         if "openrgb" in changed:
             if self.orgb.connected:
                 self.orgb.drop("settings changed")

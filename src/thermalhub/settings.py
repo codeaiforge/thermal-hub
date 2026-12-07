@@ -27,7 +27,9 @@ EDITABLE = (
     "nvidia",
     "openrgb",
     "fallback_curves",
+    "mqtt",
 )
+PASSWORD_MASK = "********"  # what the dashboard sees instead of a stored MQTT password
 HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]{1,253}$")
 
 
@@ -53,7 +55,7 @@ def save_overrides(path, data):
 
 def apply_overrides(cfg, overrides):
     for k, v in overrides.items():
-        if k in ("openrgb", "fallback_curves") and isinstance(v, dict):
+        if k in ("openrgb", "fallback_curves", "mqtt") and isinstance(v, dict):
             cfg[k] = {**cfg.get(k, {}), **v}
         elif k in EDITABLE or k in ("token", "read_token"):
             cfg[k] = v
@@ -145,6 +147,30 @@ def validate(patch, cfg, cpu_chips):
                 else:
                     raise ApiError(f"unknown OpenRGB setting '{ok}'")
             clean[k] = o
+        elif k == "mqtt":
+            if not isinstance(v, dict):
+                raise ApiError("mqtt must be an object")
+            o = {}
+            for mk, mv in v.items():
+                if mk in ("enabled", "tls"):
+                    if not isinstance(mv, bool):
+                        raise ApiError(f"MQTT {mk} must be true or false")
+                    o[mk] = mv
+                elif mk == "host":
+                    if not isinstance(mv, str) or (mv and not HOST_RE.match(mv)):
+                        raise ApiError("MQTT host must be a hostname or IP address")
+                    o[mk] = mv
+                elif mk == "port":
+                    o[mk] = _int(mv, "MQTT port", 1, 65535)
+                elif mk in ("username", "password", "discovery_prefix"):
+                    if not isinstance(mv, str) or len(mv) > 200:
+                        raise ApiError(f"MQTT {mk} must be text")
+                    if mk == "password" and mv == PASSWORD_MASK:
+                        continue  # unchanged
+                    o[mk] = mv
+                else:
+                    raise ApiError(f"unknown MQTT setting '{mk}'")
+            clean[k] = o
         elif k == "fallback_curves":
             if not isinstance(v, dict):
                 raise ApiError("fallback_curves must be an object")
@@ -160,4 +186,7 @@ def validate(patch, cfg, cpu_chips):
 
 
 def editable_view(cfg):
-    return {k: cfg.get(k) for k in EDITABLE}
+    out = {k: cfg.get(k) for k in EDITABLE}
+    if isinstance(out.get("mqtt"), dict):  # never send the password back, not even to the full token
+        out["mqtt"] = {**out["mqtt"], "password": PASSWORD_MASK if out["mqtt"].get("password") else ""}
+    return out

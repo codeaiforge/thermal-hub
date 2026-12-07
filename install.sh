@@ -167,7 +167,7 @@ if [ "$MANAGED" = 0 ]; then
   ln -sf "$APP/setup/install.sh" /usr/local/sbin/thermalhub-setup
 fi
 [ -x "$APP/venv/bin/python" ] || python3 -m venv "$APP/venv"
-REQS=("liquidctl==1.16.0" "openrgb-python==0.3.8" "nvidia-ml-py==13.615.71")
+REQS=("liquidctl==1.16.0" "openrgb-python==0.3.8" "nvidia-ml-py==13.615.71" "paho-mqtt==2.2.0")
 WHEELS=""; for w in "$SRC/wheelhouse" "$APP/setup/wheelhouse" "$APP/wheelhouse"; do [ -d "$w" ] && { WHEELS=$w; break; }; done
 if [ -n "$WHEELS" ] && "$APP/venv/bin/pip" install -q --no-index --find-links "$WHEELS" "${REQS[@]}" 2>/dev/null; then
   ok "Python dependencies installed offline"

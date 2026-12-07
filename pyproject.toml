@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "CodeAIForge", email = "dsofianos@codeaiforge.com" }]
 requires-python = ">=3.10"
-dependencies = ["liquidctl==1.16.0", "openrgb-python==0.3.8", "nvidia-ml-py==13.615.71"]
+dependencies = ["liquidctl==1.16.0", "openrgb-python==0.3.8", "nvidia-ml-py==13.615.71", "paho-mqtt==2.2.0"]
 keywords = ["fan-control", "liquidctl", "openrgb", "hwmon", "nzxt", "aio", "linux"]
 classifiers = [
   "Development Status :: 3 - Alpha",

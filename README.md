@@ -55,6 +55,9 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
   demo mode.
 - **History.** The service keeps 24 h of temperatures, speeds and duties: the chart shows 10 min,
   1 h or 24 h, **CSV** downloads it, and `/metrics` serves it to Prometheus.
+- **Home Assistant.** With an MQTT broker set under **Settings**, ThermalHub shows up in Home
+  Assistant by itself: temperatures, fan speeds and duties, a problem sensor for stopped fans, and
+  a select that applies presets.
 - **Settings.** Safety limits, fallback curves, sensors, backends, OpenRGB and the access token
   can be changed from the dashboard. A setup checklist shows what is missing and how to fix it.
 - **Automated setup.** The installer loads your fan-controller driver, writes udev rules and
@@ -218,6 +221,7 @@ can never lock you out.
 | `bind`, `port` | `0.0.0.0`, `8420` | Listen address (`config.json` only). Use `127.0.0.1` with Tailscale |
 | `token` | generated | API token; rotate from the dashboard |
 | `read_token` | none | Optional read-only token (GET routes only); create or remove it in the dashboard |
+| `mqtt` | off | `{"enabled", "host", "port": 1883, "username", "password", "tls", "discovery_prefix": "homeassistant"}`: Home Assistant over MQTT; the password is never sent back to the dashboard |
 | `tls_cert`, `tls_key` | none | Certificate and key files: the service then serves HTTPS (`config.json` only; `--tls` sets them) |
 | `pump_min_duty` | `60` | Pump floor (never below 20) |
 | `fan_min_duty` / `case_fan_min_duty` / `gpu_fan_min_duty` | `20` / `20` / `25` | Fan floors |

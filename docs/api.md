@@ -18,6 +18,17 @@ used in `access` (`full` or `read`). Bodies and responses are JSON. Errors retur
 | GET | `/api/history.csv?minutes=1440` | The same as CSV |
 | GET | `/metrics` | Prometheus text: `thermalhub_temperature_celsius`, `thermalhub_fan_rpm`, `thermalhub_fan_duty_percent`, `thermalhub_alerts_active` |
 
+## Home Assistant (MQTT)
+
+With `mqtt` enabled, ThermalHub publishes, with `<node>` = `thermalhub_<hostname>`:
+
+| Topic | Content |
+|---|---|
+| `thermalhub/<node>/status` | `online` / `offline` (retained; `offline` is the last will) |
+| `thermalhub/<node>/state` | JSON of every history column, `alerts` (count) and `preset` (last applied), every 10 s |
+| `thermalhub/<node>/preset/set` | Publish a preset name to apply it |
+| `homeassistant/<component>/<node>/<object>/config` | Discovery (retained), re-sent when sensors, channels or presets change |
+
 History columns are `temp:<source id>`, `rpm:<channel id>` and `duty:<channel id>`. History is
 kept in memory, so it starts again when the service restarts. `/metrics` needs the token like
 every other route; in Prometheus use `authorization: {credentials: <token>}` in the scrape config.

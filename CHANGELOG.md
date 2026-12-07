@@ -8,6 +8,9 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- Home Assistant over MQTT: discovery of every temperature, fan speed and duty, a problem sensor
+  for stopped fans and a select that applies presets; set the broker under **Settings → Home
+  Assistant (MQTT)**. New dependency: paho-mqtt 2.2.0 (#14).
 - Automatic presets: apply a preset at a time of day, or when the power profile
   (power-profiles-daemon) changes; set under **Presets → Automatically** (#15).
 - Optional read-only token: **Settings → Access → Create read-only link** gives a link that can view

@@ -2,3 +2,4 @@
 liquidctl==1.16.0
 openrgb-python==0.3.8
 nvidia-ml-py==13.615.71
+paho-mqtt==2.2.0

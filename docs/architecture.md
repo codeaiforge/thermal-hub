@@ -1,8 +1,8 @@
 # Architecture
 
 ThermalHub is a single Python process (`python -m thermalhub`) run by systemd as the unprivileged
-user `thermalhub`. It has no runtime dependencies beyond liquidctl, openrgb-python and
-nvidia-ml-py, and serves its own dashboard.
+user `thermalhub`. It has no runtime dependencies beyond liquidctl, openrgb-python, nvidia-ml-py and
+paho-mqtt (only used when MQTT is on), and serves its own dashboard.
 
 ```mermaid
 flowchart TB

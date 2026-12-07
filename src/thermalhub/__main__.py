@@ -55,6 +55,15 @@ DEFAULT_CONFIG = {
     "hwmon": True,
     "nvidia": True,
     "openrgb": {"enabled": True, "host": "127.0.0.1", "port": 6742, "exclude": ["NZXT"]},
+    "mqtt": {
+        "enabled": False,
+        "host": "",
+        "port": 1883,
+        "username": "",
+        "password": "",
+        "tls": False,
+        "discovery_prefix": "homeassistant",
+    },
     "fallback_curves": {
         "pump": [[20, 60], [30, 70], [40, 85], [50, 100]],
         "fan": [[20, 25], [30, 40], [35, 60], [40, 80], [45, 100]],
@@ -71,7 +80,7 @@ def load_config(path):
     if path and os.path.exists(path):
         with open(path) as f:
             user = json.load(f)
-        for k in ("fallback_curves", "openrgb"):
+        for k in ("fallback_curves", "openrgb", "mqtt"):
             if isinstance(user.get(k), dict):
                 cfg[k].update(user.pop(k))
         cfg.update(user)
@@ -128,6 +137,7 @@ def main():
 
     ctl = Controller(cfg, find_devices)
     ctl.start_static()
+    ctl.start_mqtt()
     worker = threading.Thread(target=ctl.loop, name="poll", daemon=True)
     worker.start()
 
@@ -154,6 +164,8 @@ def main():
         httpd.serve_forever()
     finally:
         worker.join(timeout=5)
+        if ctl.mqtt:
+            ctl.mqtt.stop()
         ctl.release(clean=True)
         log.info("bye")
 

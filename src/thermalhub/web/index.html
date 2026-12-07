@@ -287,6 +287,7 @@ const demo = (() => {
   };
   st.cfgBase = { pump_min_duty: 60, fan_min_duty: 20, case_fan_min_duty: 20, gpu_fan_min_duty: 25, release_duty: 70, alert_webhook: "", poll_interval: 2, cpu_sensor: "auto", hwmon: true, nvidia: true,
     openrgb: { enabled: true, host: "127.0.0.1", port: 6742, exclude: ["NZXT"] },
+    mqtt: { enabled: false, host: "", port: 1883, username: "", password: "", tls: false, discovery_prefix: "homeassistant" },
     fallback_curves: { pump: [[20, 60], [30, 70], [40, 85], [50, 100]], fan: [[20, 25], [30, 40], [35, 60], [40, 80], [45, 100]] } };
   st.cfg = JSON.parse(JSON.stringify(st.cfgBase));
   const interp = (pts, x) => { pts = [...pts].sort((a, b) => a[0] - b[0]); if (x <= pts[0][0]) return pts[0][1];
@@ -1018,6 +1019,14 @@ function renderSettings() {
         el("input", { type: "text", inputmode: "numeric", style: "max-width:90px", value: draft.openrgb.port, "aria-label": "Port", oninput: ev => { draft.openrgb.port = +ev.target.value || ev.target.value; updateSaveBar(); } })),
       el("div", { class: "row" }, el("label", {}, "Hide"), el("input", { type: "text", value: draft.openrgb.exclude.join(", "), placeholder: "NZXT", oninput: ev => { draft.openrgb.exclude = ev.target.value.split(",").map(x => x.trim()).filter(Boolean); updateSaveBar(); } })),
       el("p", { class: "hint" }, "Devices whose name or vendor contains these words are hidden. Keep NZXT here: ThermalHub already controls those, and two programs writing to one controller collide.")),
+    sec("Home Assistant (MQTT)", "ThermalHub appears in Home Assistant by itself: every temperature, fan speed and duty, a problem sensor for stopped fans, and a select that applies presets.",
+      toggle("Use MQTT", () => draft.mqtt.enabled, v => (draft.mqtt.enabled = v),
+        S?.mqtt?.enabled ? (S.mqtt.connected ? `Connected as ${S.mqtt.node}` : `Not connected${S.mqtt.error ? ": " + S.mqtt.error : ""}`) : "Off"),
+      el("div", { class: "row" }, el("label", {}, "Broker"), el("input", { type: "text", value: draft.mqtt.host, placeholder: "homeassistant.local", oninput: ev => { draft.mqtt.host = ev.target.value.trim(); updateSaveBar(); } }),
+        el("input", { type: "text", inputmode: "numeric", style: "max-width:90px", value: draft.mqtt.port, "aria-label": "Port", oninput: ev => { draft.mqtt.port = +ev.target.value || ev.target.value; updateSaveBar(); } })),
+      el("div", { class: "row" }, el("label", {}, "User"), el("input", { type: "text", value: draft.mqtt.username, autocomplete: "off", oninput: ev => { draft.mqtt.username = ev.target.value; updateSaveBar(); } }),
+        el("input", { type: "password", value: draft.mqtt.password, placeholder: "password", autocomplete: "new-password", "aria-label": "Password", oninput: ev => { draft.mqtt.password = ev.target.value; updateSaveBar(); } })),
+      toggle("TLS", () => draft.mqtt.tls, v => (draft.mqtt.tls = v), "For brokers on port 8883.")),
     sec("Access", null,
       el("ul", { class: "info" },
         el("li", {}, "Bridge address", el("b", {}, `${m.bind}:${m.port}`)),

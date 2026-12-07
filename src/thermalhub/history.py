@@ -22,9 +22,10 @@ class History:
     def add(self, now, values):
         """values: {column: number or None}. Ignored until STEP s after the previous sample."""
         if self.last is not None and now - self.last < STEP:
-            return
+            return False
         self.last = now
         self.rows.append((round(now), {k: round(float(v), 1) for k, v in values.items() if v is not None}))
+        return True
 
     def query(self, minutes=60, cols=None):
         """{"columns": ["t", ...], "rows": [[t, ...], ...]} for the last `minutes`. `cols` keeps only
