@@ -6,13 +6,20 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-07
+
+Safety fixes found by testing 0.1.0 on real hardware.
+
 ### Fixed
 
 - After a crash or `kill -9`, AIO coolers get their in-cooler fallback curve again; the release step
   re-applied saved settings first and was stopped by systemd before it handed over.
 - NVIDIA fan control (`--nvidia-control`) failed with "Insufficient Permissions": the service ran as
-  root but without `CAP_SYS_ADMIN`. Re-running `sudo thermalhub-setup` fixes existing installs.
+  root but without `CAP_SYS_ADMIN`. Upgrading the package, or
+  re-running `sudo thermalhub-setup`, fixes existing installs.
 - Setup no longer reports "fan controls found" for NCT6687D boards whose headers are read-only.
+- The live demo is published to GitHub Pages with each release; the 0.1.0 deploy failed on
+  mismatched Pages actions.
 
 ## [0.1.0] — 2026-12-06
 
@@ -45,5 +52,6 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/codeaiforge/thermal-hub/releases/tag/v0.1.0
