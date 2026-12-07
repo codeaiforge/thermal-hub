@@ -25,12 +25,18 @@ devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `se
 ```json
 {"id": "lc:nzxt-kraken-2023:pump", "mode": "hardware", "points": [[20, 60], [40, 85], [50, 100]]}
 {"id": "hw:nct6798.nct6798.656:pwm2", "mode": "curve", "source": "cpu", "points": [[40, 25], [85, 100]]}
+{"id": "hw:nct6798.nct6798.656:pwm1", "mode": "curve", "source": "max:cpu|nv:0", "points": [[40, 25], [85, 100]], "hysteresis": 2, "response": 6}
 {"id": "nv:0:fan0", "mode": "fixed", "duty": 55}
 {"id": "hw:amdgpu.0000:03:00.0:pwm1", "mode": "auto"}
 ```
 
 `points` are `[°C, duty %]`, 2–10 of them. Duties below the channel's floor are raised to it and
 curves are made non-decreasing; the stored result is returned.
+
+A curve's `source` is one source id, or several combined: `max:a|b` follows the hottest,
+`avg:a|b` the average. A combined source with any member not reporting runs the fans at 100 %.
+Optional per curve: `hysteresis` (0–10 °C) ignores smaller temperature changes, except where the
+curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of the default.
 
 ## Lighting and screen
 

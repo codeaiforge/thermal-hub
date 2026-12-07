@@ -57,7 +57,7 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 input[type=range]{flex:1;accent-color:var(--accent);min-width:120px;height:28px}
 .num{font-variant-numeric:tabular-nums;min-width:46px;text-align:right;font-weight:600}
 select{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;flex:1;min-width:0}
-input[type=text],input[type=password]{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;flex:1;min-width:0}
+input[type=text],input[type=password],input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;flex:1;min-width:0}
 .btn{border:1px solid var(--line);background:var(--panel2);padding:8px 13px;border-radius:9px;cursor:pointer;font-size:13.5px;white-space:nowrap}
 .btn:hover{border-color:#3a414c}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
@@ -232,6 +232,15 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 };
+// Combined curve sources: "max:a|b" (hottest) or "avg:a|b"; no reading if any member has none.
+const COMB = id => /^(max|avg):/.test(id || "") ? { how: id.slice(0, 3), ids: id.slice(4).split("|") } : null;
+function srcValue(id, get) {
+  const c = COMB(id);
+  if (!c) return get(id);
+  const v = c.ids.map(get);
+  if (v.some(x => x == null)) return null;
+  return c.how === "max" ? Math.max(...v) : v.reduce((a, b) => a + b, 0) / v.length;
+}
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -300,7 +309,7 @@ const demo = (() => {
       const set = st.settings.channels[c.id] || (c.modes.includes("auto") ? { mode: "auto" } : null);
       let duty = 40;
       if (set?.mode === "fixed") duty = set.duty;
-      else if (set?.mode === "curve") duty = interp(set.points, src[set.source] ?? 100);
+      else if (set?.mode === "curve") duty = interp(set.points, srcValue(set.source, k => src[k]) ?? 100);
       else if (set?.mode === "hardware") duty = interp(set.points, liquid);
       else duty = c.kind === "gpu" ? (gpu > 50 ? 35 + (gpu - 50) * 2 : 0) : 35 + Math.max(0, cpu - 45);
       duty = c.modes.includes("auto") && set?.mode === "auto" ? duty : Math.max(c.floor, duty);
@@ -581,6 +590,8 @@ const MODE_NOTE = {
 };
 const openRows = new Set();
 const srcById = id => (S.sources || []).find(s => s.id === id);
+const srcShort = id => { const c = COMB(id); const one = i => (srcById(i)?.label || i).split(" · ")[0];
+  return c ? `${c.how === "max" ? "hottest of" : "avg of"} ${c.ids.map(one).join(" + ")}` : srcById(id) ? one(id) : ""; };
 const isLiquid = id => (id || "").startsWith("liquid:");
 function defaultSource(ch) {
   const ids = (S.sources || []).map(s => s.id);
@@ -603,6 +614,8 @@ function editState(ch) {
     mode: s.mode || ch.modes[0],
     duty: s.mode === "fixed" ? s.duty : Math.max(ch.floor, ch.kind === "pump" ? 75 : 50),
     source: s.source || defaultSource(ch),
+    hyst: s.hysteresis || 0,
+    resp: s.response || 0,
     curves: {},
     seed: s,
   };
@@ -625,20 +638,35 @@ function channelEditor(ch, rerender) {
     box.append(el("div", { class: "row" }, el("label", {}, "Duty"),
       el("input", { type: "range", min: ch.floor, max: ch.hw_max || 100, value: Math.max(ch.floor, e.duty), oninput: ev => { e.duty = +ev.target.value; num.textContent = e.duty + "%"; } }), num));
   } else if (e.mode === "curve" || e.mode === "hardware") {
-    if (e.mode === "curve") box.append(el("div", { class: "row" }, el("label", {}, "Follows"),
-      el("select", { onchange: ev => { e.source = ev.target.value; rerender(); } },
-        (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === e.source }, `${s.label}${s.value != null ? ` — ${(+s.value).toFixed(0)}°` : ""}`)))));
+    if (e.mode === "curve") {
+      const c = COMB(e.source) || { how: "max", ids: [e.source] };
+      const [a, b] = c.ids;
+      const setSrc = (a, b, how) => { e.source = b && b !== a ? `${how}:${a}|${b}` : a; rerender(); };
+      const opts = (sel, none) => [none ? el("option", { value: "", selected: !sel }, "nothing else") : null,
+        ...(S.sources || []).map(s => el("option", { value: s.id, selected: s.id === sel }, `${s.label}${s.value != null ? ` — ${(+s.value).toFixed(0)}°` : ""}`))];
+      const num = (val, max, unit, set, title) => el("span", { title }, el("input", { type: "number", min: 0, max, step: unit === "°C" ? 0.5 : 1, value: val, style: "width:72px;flex:none",
+        onchange: ev => set(Math.min(max, Math.max(0, +ev.target.value || 0))) }), " " + unit);
+      box.append(
+        el("div", { class: "row" }, el("label", {}, "Follows"), el("select", { onchange: ev => setSrc(ev.target.value, b, c.how) }, opts(a))),
+        el("div", { class: "row" }, el("label", {}, "and"), el("select", { onchange: ev => setSrc(a, ev.target.value, c.how) }, opts(b, true)),
+          b ? el("div", { class: "seg", style: "margin:0" }, [["max", "Hottest"], ["avg", "Average"]].map(([h, t]) =>
+            el("button", { class: c.how === h ? "on" : "", onclick: () => setSrc(a, b, h) }, t))) : null),
+        el("div", { class: "row" }, el("label", {}, "Hysteresis"),
+          num(e.hyst, 10, "°C", v => { e.hyst = v; }, "Ignore temperature changes smaller than this, except at the curve's ends")),
+        el("div", { class: "row" }, el("label", {}, "Response"),
+          num(e.resp, 60, "s", v => { e.resp = v; }, "Extra smoothing: how fast the fans follow a temperature change; 0 = default")));
+    }
     const liquid = e.mode === "hardware" || isLiquid(e.source);
     const domain = liquid ? [20, 60] : [20, 100];
     const pts = curvePoints(ch, e);
     for (const p of pts) { p[0] = Math.min(domain[1], Math.max(domain[0], p[0])); p[1] = Math.max(ch.floor, p[1]); }
-    const now = e.mode === "curve" ? srcById(e.source)?.value : srcById("liquid:" + ch.group_id)?.value;
+    const now = e.mode === "curve" ? srcValue(e.source, i => srcById(i)?.value) : srcById("liquid:" + ch.group_id)?.value;
     box.append(curveEditor({ points: pts, domain, floor: ch.floor, color: liquid ? "#3fb8e8" : (ch.kind === "gpu" ? "#3ddc97" : "#ff8a3d"), now, onChange: () => {} }));
   }
   const btn = el("button", { class: "btn primary", disabled: !ch.writable && e.mode !== "auto", onclick: ev => {
     const body = { id: ch.id, mode: e.mode };
     if (e.mode === "fixed") body.duty = Math.max(ch.floor, e.duty);
-    if (e.mode === "curve") { body.source = e.source; body.points = curvePoints(ch, e); }
+    if (e.mode === "curve") { body.source = e.source; body.points = curvePoints(ch, e); body.hysteresis = e.hyst; body.response = e.resp; }
     if (e.mode === "hardware") body.points = curvePoints(ch, e);
     delete edits[ch.id];
     apply("/api/channel", body, `${ch.label}: ${MODE_LABEL[e.mode].toLowerCase()}`, ev.target);
@@ -672,12 +700,12 @@ function groupCard(chs) {
   for (const ch of chs) {
     const open = openRows.has(ch.id);
     const mode = ch.setting?.mode || "auto";
-    const src = ch.setting?.mode === "curve" ? srcById(ch.setting.source) : null;
+    const src = ch.setting?.mode === "curve" ? srcShort(ch.setting.source) : "";
     list.append(el("button", { class: "fanrow" + (open ? " open" : ""), "aria-expanded": String(open), onclick: () => { open ? openRows.delete(ch.id) : openRows.add(ch.id); rerender(); } },
       el("span", { class: "fl" }, ch.label, ch.writable ? null : el("small", {}, " read-only")),
       el("span", { class: "fv", "data-rpm": ch.id }, ch.rpm != null ? (ch.rpm ? ch.rpm + " rpm" : "stopped") : "–"),
       el("span", { class: "fv", "data-duty": ch.id }, ch.duty != null ? Math.round(ch.duty) + "%" : "–"),
-      el("span", { class: "badge m-" + mode, title: src ? src.label : "" }, MODE_LABEL[mode] + (src ? " · " + src.label.split(" · ")[0] : "")),
+      el("span", { class: "badge m-" + mode, title: src }, MODE_LABEL[mode] + (src ? " · " + src : "")),
       el("span", { class: "chev" }, open ? "▴" : "▾")));
     if (open) list.append(el("div", { class: "fanedit" }, channelEditor(ch, rerender)));
   }

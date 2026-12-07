@@ -44,7 +44,8 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
 
 - **Fan modes.** Pumps, AIO fans, motherboard headers and GPU fans support *Auto* (BIOS or
   driver), *Fixed* and *Curve*. A curve can follow any temperature sensor (CPU, coolant, GPU,
-  NVMe, motherboard). Supported coolers also offer an *In-cooler curve* stored in the device.
+  NVMe, motherboard) or the hottest or average of two, with optional hysteresis and response
+  time. Supported coolers also offer an *In-cooler curve* stored in the device.
 - **Lighting.** Effects, colours, speed and direction on liquidctl RGB controllers, and
   motherboard, RAM, GPU and peripheral RGB through [OpenRGB](https://openrgb.org).
 - **Kraken LCD.** Screen on/off, brightness, rotation and the coolant-temperature screen.

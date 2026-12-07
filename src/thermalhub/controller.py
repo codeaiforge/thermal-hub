@@ -36,6 +36,7 @@ log = logging.getLogger("thermalhub")
 
 SPEEDS = ["slowest", "slower", "normal", "faster", "fastest"]
 STATE_KEYS = ("channels", "color", "lcd", "openrgb")
+COMBINED = ("max:", "avg:")  # combined curve sources: max:a|b, avg:a|b
 
 
 def _hex_ok(c):
@@ -86,6 +87,8 @@ class Controller:
         self.emas = {}
         self.src_values = {}
         self.sw_last = {}
+        self.curve_t = {}  # per-channel smoothed temperature (curve "response")
+        self.curve_ref = {}  # per-channel temperature of the last duty change (curve "hysteresis")
         self.curve_missing = set()
         if not self.cpu_path:
             log.warning("no CPU temperature sensor found; CPU curves will run at 100%")
@@ -165,6 +168,17 @@ class Controller:
             )
         return out
 
+    def source_value(self, src):
+        """Smoothed reading of a source id, or of a combined one: max:a|b or avg:a|b.
+        A combined source has no reading if any member has none, so its curves run at 100 %."""
+        if src.startswith(COMBINED):
+            vals = [self.source_value(s) for s in src[4:].split("|")]
+            if not vals or None in vals:
+                return None
+            return max(vals) if src.startswith("max:") else sum(vals) / len(vals)
+        ema = self.emas.get(src)
+        return ema.value if ema else None
+
     def floor(self, ch):
         key = {"pump": "pump_min_duty", "fan": "fan_min_duty", "case": "case_fan_min_duty", "gpu": "gpu_fan_min_duty"}[ch.kind]
         return max(int(ch.hw_min), int(self.cfg.get(key, 20)))
@@ -200,9 +214,19 @@ class Controller:
             return {"mode": "hardware", "points": self._points(ch, body.get("points"), 0, 100)}
         if mode == "curve":
             src = body.get("source")
-            if not isinstance(src, str) or (strict and src not in {s["id"] for s in self.sources()}):
-                raise ApiError(f"unknown temperature source '{src}'")
-            return {"mode": "curve", "source": src, "points": self._points(ch, body.get("points"))}
+            parts = src[4:].split("|") if isinstance(src, str) and src.startswith(COMBINED) else [src]
+            known = {s["id"] for s in self.sources()} if strict else None
+            for part in parts:
+                if not isinstance(part, str) or not part or (strict and part not in known):
+                    raise ApiError(f"unknown temperature source '{part}'")
+            cfg = {"mode": "curve", "source": src, "points": self._points(ch, body.get("points"))}
+            for key, hi in (("hysteresis", 10), ("response", 60)):
+                v = float(body.get(key) or 0)
+                if not 0 <= v <= hi:
+                    raise ApiError(f"{key} must be 0-{hi}")
+                if v:
+                    cfg[key] = round(v, 1)
+            return cfg
         raise ApiError("bad mode")
 
     # ------------------------------------------------------------------ hardware writes (hold lock)
@@ -214,7 +238,8 @@ class Controller:
 
     def _apply(self, ch, cfg):
         mode = cfg.get("mode")
-        self.sw_last.pop(ch.id, None)
+        for d in (self.sw_last, self.curve_t, self.curve_ref):
+            d.pop(ch.id, None)
         if mode == "fixed":
             self._fixed(ch, cfg["duty"])
         elif mode == "hardware":
@@ -227,17 +252,36 @@ class Controller:
                 ch.set_auto(original=orig)
                 self._forget(ch.id)
 
+    def _curve_temp(self, ch, cfg, v):
+        """Apply the curve's response time (extra smoothing) and hysteresis to reading v."""
+        resp = cfg.get("response", 0)
+        if resp:
+            prev = self.curve_t.get(ch.id)
+            a = min(1.0, float(self.cfg["poll_interval"]) / resp)
+            v = v if prev is None else prev + a * (v - prev)
+            self.curve_t[ch.id] = v
+        hyst = cfg.get("hysteresis", 0)
+        ref = self.curve_ref.get(ch.id)
+        if hyst and ref is not None and abs(v - ref) < hyst:
+            # inside the band: keep the last temperature, unless the curve's ends are reached
+            d = interpolate(cfg["points"], v)
+            if self.floor(ch) < d < min(100, int(ch.hw_max)):
+                return ref
+        self.curve_ref[ch.id] = v
+        return v
+
     def _run_curve(self, ch, cfg, force=False):
-        ema = self.emas.get(cfg["source"])
-        v = ema.value if ema else None
+        v = self.source_value(cfg["source"])
         if v is None:
             duty = 100
+            self.curve_t.pop(ch.id, None)
+            self.curve_ref.pop(ch.id, None)
             if ch.id not in self.curve_missing:
                 log.warning("%s: source %s has no reading — running at 100%%", ch.id, cfg["source"])
                 self.curve_missing.add(ch.id)
         else:
             self.curve_missing.discard(ch.id)
-            duty = interpolate(cfg["points"], v)
+            duty = interpolate(cfg["points"], self._curve_temp(ch, cfg, v))
         duty = int(round(min(int(ch.hw_max), max(self.floor(ch), duty))))
         last = self.sw_last.get(ch.id)
         if force or last is None or abs(duty - last) >= 2 or (duty == 100 and last != 100):

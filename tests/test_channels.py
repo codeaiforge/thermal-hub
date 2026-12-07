@@ -3,6 +3,7 @@
 import json
 
 from conftest import read
+from thermalhub.util import Ema
 
 NCT1 = "hw:nct6798.hwmon1:pwm1"
 NCT2 = "hw:nct6798.hwmon1:pwm2"
@@ -132,3 +133,43 @@ def test_release_after_crash_only_hands_back(make_controller, cfg):
     rel.release(clean=False)
     assert ("profile", "fan", [(20, 25), (30, 40), (35, 60), (40, 80), (45, 100)]) in liquidctl.CALLS
     assert not [c for c in liquidctl.CALLS if c[0] in ("fixed", "color", "screen")]
+
+
+def test_combined_source_max_avg_and_missing(make_controller):
+    ctl = make_controller()
+    ctl.emas["a"], ctl.emas["b"] = Ema(), Ema()
+    ctl.emas["a"].update(40)
+    ctl.emas["b"].update(60)
+    assert ctl.source_value("max:a|b") == 60
+    assert ctl.source_value("avg:a|b") == 50
+    assert ctl.source_value("max:a|gone") is None  # any member without a reading → curve at 100 %
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "max:cpu|cpu", "points": [[30, 20], [80, 100]]})
+    import pytest
+
+    from thermalhub.util import ApiError
+
+    with pytest.raises(ApiError):
+        ctl.set_channel({"id": NCT2, "mode": "curve", "source": "max:cpu|nope", "points": [[30, 20], [80, 100]]})
+
+
+def test_hysteresis_holds_inside_band_but_not_at_the_ends(make_controller):
+    ctl = make_controller()
+    ch = ctl.channels()[NCT2]
+    cfg = {"mode": "curve", "source": "cpu", "points": [[30, 20], [70, 60], [80, 100]], "hysteresis": 3}
+    ctl.curve_ref.pop(NCT2, None)
+    assert ctl._curve_temp(ch, cfg, 50) == 50
+    assert ctl._curve_temp(ch, cfg, 52) == 50  # inside the 3 °C band: duty stays
+    assert ctl._curve_temp(ch, cfg, 47.5) == 50
+    assert ctl._curve_temp(ch, cfg, 54) == 54  # left the band
+    assert ctl._curve_temp(ch, cfg, 80.5) == 80.5  # a 100 % duty applies at once
+    ctl.curve_ref[NCT2] = 31
+    assert ctl._curve_temp(ch, cfg, 29) == 29  # so does the minimum
+
+
+def test_response_time_smooths(make_controller):
+    ctl = make_controller()
+    ch = ctl.channels()[NCT2]
+    cfg = {"mode": "curve", "source": "cpu", "points": [[30, 20], [80, 100]], "response": 8}  # poll 2 s → a = 0.25
+    assert ctl._curve_temp(ch, cfg, 40) == 40
+    assert ctl._curve_temp(ch, cfg, 60) == 45
+    assert ctl.set_channel({"id": NCT2, **cfg})["response"] == 8
