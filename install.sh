@@ -64,7 +64,7 @@ pwm_chips() {  # hwmon chips (except NZXT, which liquidctl drives) that expose f
   for d in /sys/class/hwmon/hwmon*; do
     n=$(cat "$d/name" 2>/dev/null || true)
     case "$n" in nzxt*|"") continue ;; esac
-    ls "$d"/pwm[0-9]* >/dev/null 2>&1 && echo "$n"
+    if ls "$d"/pwm[0-9]* >/dev/null 2>&1; then echo "$n"; fi  # not `&&`: under pipefail a chip without PWM would end the script
   done | sort -u
 }
 
@@ -252,7 +252,7 @@ elif [ "$OPENRGB" = 1 ]; then
     note "not in your distribution's repositories; installing from Flathub"
     flatpak install -y --noninteractive --system flathub org.openrgb.OpenRGB >/dev/null 2>&1 \
       && ORGB="flatpak run org.openrgb.OpenRGB" && ok "installed from Flathub"
-    RULES="$(find /var/lib/flatpak/app/org.openrgb.OpenRGB -name '60-openrgb.rules' 2>/dev/null | head -1)"
+    RULES="$(find /var/lib/flatpak/app/org.openrgb.OpenRGB -name '60-openrgb.rules' 2>/dev/null | head -1 || true)"
     if [ -n "$RULES" ]; then install -m 0644 "$RULES" /etc/udev/rules.d/60-openrgb.rules && udevadm control --reload && udevadm trigger && ok "OpenRGB device rules"
     else warn "OpenRGB's udev rules were not found in the Flatpak; some RGB devices may be inaccessible"; fi
   fi
