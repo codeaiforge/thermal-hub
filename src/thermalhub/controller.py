@@ -699,7 +699,9 @@ class Controller:
             return {
                 "values": editable_view(self.cfg),
                 "defaults": editable_view(self.cfg["_base"]),
-                "overridden": sorted(k for k in load_overrides_keys(self.cfg["settings_file"]) if k != "token"),
+                "overridden": sorted(
+                    k for k in load_overrides_keys(self.cfg["settings_file"]) if k not in ("token", "read_token")
+                ),
                 "meta": {
                     "version": __version__,
                     "bind": self.cfg["bind"],
@@ -709,6 +711,8 @@ class Controller:
                     "cpu_chips": self._cpu_chips(),
                     "cpu_sensor_now": self.cpu_label,
                     "running_as_root": os.geteuid() == 0,
+                    "tls": bool(self.cfg.get("tls_cert") and self.cfg.get("tls_key")),
+                    "read_token": self.cfg.get("read_token") or None,
                 },
                 "setup": self.setup_checks(),
             }
@@ -757,6 +761,21 @@ class Controller:
             self.cfg["token"] = tok
             log.info("access token rotated from the dashboard")
             return {"token": tok}
+
+    def set_read_token(self, body):
+        """{"enabled": true} creates a new read-only token (replacing any), false removes it."""
+        import secrets
+
+        from .settings import load_overrides, save_overrides
+
+        with self.lock:
+            tok = secrets.token_urlsafe(24) if body.get("enabled") else ""
+            over = load_overrides(self.cfg["settings_file"])
+            over["read_token"] = tok
+            save_overrides(self.cfg["settings_file"], over)
+            self.cfg["read_token"] = tok
+            log.info("read-only token %s from the dashboard", "created" if tok else "removed")
+            return {"read_token": tok or None}
 
     def rescan(self, _body=None):
         with self.lock:
@@ -905,11 +924,17 @@ class Controller:
             )
 
         if self.cfg["bind"] in ("0.0.0.0", "::"):
+            tls = bool(self.cfg.get("tls_cert") and self.cfg.get("tls_key"))
             add(
                 "access",
                 "info",
-                f"Dashboard reachable on your network at port {self.cfg['port']}",
-                "For HTTPS, remote access and installing it as an app on every device, use Tailscale: "
+                f"Dashboard reachable on your network at port {self.cfg['port']}" + (" over HTTPS" if tls else ""),
+                (
+                    "The certificate is self-signed, so browsers warn once per device. "
+                    if tls
+                    else "Plain HTTP: sudo thermalhub-setup --tls adds HTTPS. "
+                )
+                + "For a trusted certificate, remote access and installing it as an app on every device, use Tailscale: "
                 "sudo tailscale serve --bg " + str(self.cfg["port"]),
             )
         return out

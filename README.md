@@ -153,7 +153,7 @@ cd thermal-hub
 | Migration | Carries settings over from the pre-release `nzxt-bridge` and removes it |
 
 Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`,
-`--no-firewall`, `--yes`, `--link`. See `thermalhub-setup --help`.
+`--no-firewall`, `--yes`, `--link`, `--tls`, `--no-tls`. See `thermalhub-setup --help`.
 </details>
 
 ## First steps
@@ -169,6 +169,13 @@ Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`
 **Away from home / install as an app on every device:** use
 [Tailscale](https://tailscale.com) and run `sudo tailscale serve --bg 8420` on the PC. You get
 HTTPS and a private address without opening router ports. Never port-forward 8420.
+
+**HTTPS on your network without Tailscale:** `sudo thermalhub-setup --tls` makes a self-signed
+certificate; browsers warn once per device. To use your own certificate, set `tls_cert` and
+`tls_key` in `/etc/thermalhub/config.json`.
+
+**Read-only link:** **Settings → Access → Create read-only link** gives a second token that can
+view everything and change nothing, for wall displays, Home Assistant or Prometheus.
 
 ## Safety model
 
@@ -209,6 +216,8 @@ can never lock you out.
 |---|---|---|
 | `bind`, `port` | `0.0.0.0`, `8420` | Listen address (`config.json` only). Use `127.0.0.1` with Tailscale |
 | `token` | generated | API token; rotate from the dashboard |
+| `read_token` | none | Optional read-only token (GET routes only); create or remove it in the dashboard |
+| `tls_cert`, `tls_key` | none | Certificate and key files: the service then serves HTTPS (`config.json` only; `--tls` sets them) |
 | `pump_min_duty` | `60` | Pump floor (never below 20) |
 | `fan_min_duty` / `case_fan_min_duty` / `gpu_fan_min_duty` | `20` / `20` / `25` | Fan floors |
 | `release_duty` | `70` | Duty left on AIO fans without an in-cooler curve when ThermalHub stops |

@@ -77,3 +77,47 @@ def test_history_csv_and_metrics(server):
     assert status == 200 and 'thermalhub_temperature_celsius{source="cpu"' in text
     assert 'thermalhub_fan_rpm{channel="hw:nct6798.hwmon1:pwm1"' in text and "thermalhub_alerts_active 0" in text
     assert call(url, "/api/history?minutes=99999", token=cfg["token"])[0] == 400
+
+
+def test_read_only_token_can_view_but_not_change(server):
+    url, cfg, ctl = server
+    tok = ctl.set_read_token({"enabled": True})["read_token"]
+    status, body = call(url, "/api/state", token=tok)
+    assert status == 200 and json.loads(body)["access"] == "read"
+    assert call(url, "/metrics", token=tok)[0] == 200
+    status, body = call(url, "/api/channel", token=tok, body={"id": "hw:nct6798.hwmon1:pwm1", "mode": "fixed", "duty": 50})
+    assert status == 403 and b"read-only" in body
+    assert json.loads(call(url, "/api/state", token=cfg["token"])[1])["access"] == "full"
+    ctl.set_read_token({"enabled": False})
+    assert call(url, "/api/state", token=tok)[0] == 401
+
+
+def test_https(make_controller, cfg, tmp_path):
+    import shutil
+    import ssl
+    import subprocess
+
+    from thermalhub.server import make_handler, wrap_tls
+
+    if not shutil.which("openssl"):
+        pytest.skip("openssl not installed")
+    crt, key = tmp_path / "c.pem", tmp_path / "k.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+         "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(crt)],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(make_controller(), cfg))
+    wrap_tls(httpd, str(crt), str(key))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        import socket
+
+        idle = socket.create_connection(httpd.server_address)  # connects, never handshakes
+        ctx = ssl.create_default_context(cafile=str(crt))
+        ctx.check_hostname = False
+        with urllib.request.urlopen(f"https://127.0.0.1:{httpd.server_address[1]}/api/health", context=ctx, timeout=5) as r:
+            assert json.loads(r.read())["ok"] is True  # served although another client is stalled
+        idle.close()
+    finally:
+        httpd.shutdown()

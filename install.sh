@@ -12,6 +12,8 @@
 #                         need it for motherboard fan control; takes effect after a reboot)
 #   --no-openrgb          don't install or configure OpenRGB
 #   --no-firewall         don't add a firewall rule
+#   --tls                 serve the dashboard over HTTPS with a self-signed certificate
+#   --no-tls              back to plain HTTP
 #   --yes, -y             answer yes to questions
 #   --link                only print the dashboard links (they contain the access token)
 #   --package             (used by the .deb/.rpm/Arch package scripts) non-interactive; the
@@ -20,7 +22,7 @@
 set -euo pipefail
 [ "$EUID" -eq 0 ] || exec sudo -- "$0" "$@"
 
-NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0 LINK=0
+NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0 LINK=0 TLS=0
 for a in "$@"; do
   case "$a" in
     --nvidia-control) NVIDIA=1 ;;
@@ -31,7 +33,9 @@ for a in "$@"; do
     --yes|-y) YES=1 ;;
     --package) POSTINST=1 ;;
     --link) LINK=1 ;;
-    -h|--help) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --tls) TLS=1 ;;
+    --no-tls) TLS=-1 ;;
+    -h|--help) sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -74,9 +78,10 @@ print(cfg["token"])
 PY
 )"
   port="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('port', 8420))" "$CONF")"
+  scheme="$(python3 -c "import json,sys; c=json.load(open(sys.argv[1])); print('https' if c.get('tls_cert') and c.get('tls_key') else 'http')" "$CONF")"
   ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
-  url="http://${ip:-localhost}:$port/#token=$token"
-  echo "  This PC:  http://localhost:$port/#token=$token"
+  url="$scheme://${ip:-localhost}:$port/#token=$token"
+  echo "  This PC:  $scheme://localhost:$port/#token=$token"
   echo "  Network:  $url"
   if command -v qrencode >/dev/null; then qrencode -t ansiutf8 "$url"; fi
 }
@@ -380,6 +385,37 @@ if command -v nvidia-smi >/dev/null || [ -e /proc/driver/nvidia ]; then
   elif [ "$NVIDIA" = -1 ]; then
     rm -f "$DROPIN"; ok "NVIDIA fans read-only (ThermalHub runs as '$SVC_USER')"
   else ok "NVIDIA fans read-only (enable: sudo thermalhub-setup --nvidia-control)"; fi
+fi
+
+# --------------------------------------------------------------------------- HTTPS
+set_conf() {  # set_conf KEY VALUE (empty VALUE removes KEY); keeps the file's owner and mode
+  python3 - "$CONF" "$1" "$2" <<'PY'
+import json, sys
+path, key, val = sys.argv[1:]
+c = json.load(open(path))
+c.pop(key, None) if not val else c.__setitem__(key, val)
+open(path, "w").write(json.dumps(c, indent=2) + "\n")
+PY
+}
+if [ "$TLS" = 1 ]; then
+  step "HTTPS"
+  if ! command -v openssl >/dev/null; then warn "openssl is missing, so no certificate could be made; install it and run: sudo thermalhub-setup --tls"
+  else
+    if [ ! -s "$ETC/tls.crt" ] || [ ! -s "$ETC/tls.key" ]; then
+      SAN="DNS:$(hostname),DNS:localhost,IP:127.0.0.1"
+      for a in $(hostname -I 2>/dev/null || true); do SAN="$SAN,IP:$a"; done
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
+        -subj "/CN=$(hostname)" -addext "subjectAltName=$SAN" -keyout "$ETC/tls.key" -out "$ETC/tls.crt" 2>/dev/null
+      chown root:"$SVC_USER" "$ETC/tls.key" "$ETC/tls.crt"; chmod 0640 "$ETC/tls.key"; chmod 0644 "$ETC/tls.crt"
+      ok "self-signed certificate for $(hostname), valid 825 days: $ETC/tls.crt"
+    fi
+    set_conf tls_cert "$ETC/tls.crt"; set_conf tls_key "$ETC/tls.key"
+    ok "dashboard served over HTTPS (browsers warn once per device about the self-signed certificate)"
+  fi
+elif [ "$TLS" = -1 ]; then
+  step "HTTPS"
+  set_conf tls_cert ""; set_conf tls_key ""
+  ok "dashboard served over plain HTTP (the certificate in $ETC is kept)"
 fi
 
 # --------------------------------------------------------------------------- conflicting tools

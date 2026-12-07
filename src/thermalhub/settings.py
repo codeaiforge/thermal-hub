@@ -55,7 +55,7 @@ def apply_overrides(cfg, overrides):
     for k, v in overrides.items():
         if k in ("openrgb", "fallback_curves") and isinstance(v, dict):
             cfg[k] = {**cfg.get(k, {}), **v}
-        elif k in EDITABLE or k == "token":
+        elif k in EDITABLE or k in ("token", "read_token"):
             cfg[k] = v
     cfg["pump_min_duty"] = max(20, int(cfg["pump_min_duty"]))
     return cfg

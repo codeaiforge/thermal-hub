@@ -1,9 +1,11 @@
 # HTTP API
 
-Base URL `http://<host>:8420`. Every endpoint except `/api/health` requires
-`Authorization: Bearer <token>`. Bodies and responses are JSON. Errors return
-`{"error": "<message>"}` with status 400 (invalid input), 401 (token), 404 (unknown id),
-409 (backend not connected) or 502 (device error).
+Base URL `http://<host>:8420`, or `https://` when `tls_cert` and `tls_key` are set. Every endpoint
+except `/api/health` requires `Authorization: Bearer <token>`. The optional read-only token
+works for every GET route; anything else with it returns 403. `/api/state` says which one was
+used in `access` (`full` or `read`). Bodies and responses are JSON. Errors return
+`{"error": "<message>"}` with status 400 (invalid input), 401 (token), 403 (read-only token),
+404 (unknown id), 409 (backend not connected) or 502 (device error).
 
 ## Read
 
@@ -69,5 +71,6 @@ curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of
 | POST | `/api/settings` | Partial object of editable keys (see README → Configuration) |
 | POST | `/api/settings/reset` | `{}` — remove all dashboard overrides |
 | POST | `/api/token/rotate` | `{}` — returns `{"token"}`; the old token stops working |
+| POST | `/api/token/read` | `{"enabled": true}` creates a new read-only token and returns `{"read_token"}` (any previous one stops working); `{"enabled": false}` removes it |
 | POST | `/api/rescan` | `{}` — re-detect hwmon, NVIDIA, liquidctl and OpenRGB |
 | POST | `/api/reconnect` | `{}` — re-initialise liquidctl devices |

@@ -8,6 +8,10 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- Optional read-only token: **Settings → Access → Create read-only link** gives a link that can view
+  everything (dashboard, history, `/metrics`) and change nothing (#16).
+- Optional HTTPS: `sudo thermalhub-setup --tls` makes a self-signed certificate, or set `tls_cert`
+  and `tls_key` in `config.json`; links and the QR code follow the scheme (#16).
 - History kept by the service: one sample every 10 s for 24 h of temperatures, rpm and duty. The
   chart shows 10 min, 1 h or 24 h and survives reloads, **CSV** downloads it, and the new
   `/api/history`, `/api/history.csv` and Prometheus `/metrics` endpoints serve it (#13).

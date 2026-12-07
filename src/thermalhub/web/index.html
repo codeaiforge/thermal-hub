@@ -384,7 +384,7 @@ const demo = (() => {
     else if (path === "/api/presets") st.presets[body.name] = {};
     else if (path === "/api/presets/apply") {}
     else if (path.startsWith("/api/presets/")) delete st.presets[decodeURIComponent(path.slice(13))];
-    else if (path === "/api/settings" && opts.method === "GET") return { values: clone(st.cfg), defaults: clone(st.cfgBase), overridden: [], meta: { version: "0.2.0", bind: "0.0.0.0", port: 8420, config_file: "/etc/thermalhub/config.json", settings_file: "/var/lib/thermalhub/settings.json", cpu_chips: ["acpitz", "coretemp", "nct6798", "nvme"], cpu_sensor_now: "coretemp/Package id 0", running_as_root: false }, setup: [
+    else if (path === "/api/settings" && opts.method === "GET") return { values: clone(st.cfg), defaults: clone(st.cfgBase), overridden: [], meta: { version: "0.2.0", bind: "0.0.0.0", port: 8420, config_file: "/etc/thermalhub/config.json", settings_file: "/var/lib/thermalhub/settings.json", cpu_chips: ["acpitz", "coretemp", "nct6798", "nvme"], cpu_sensor_now: "coretemp/Package id 0", running_as_root: false, tls: false, read_token: st.readToken || null }, setup: [
       { id: "coolers", status: "ok", title: "2 liquidctl device(s) connected", detail: "NZXT Kraken 2023, NZXT 2023 RGB Controller" },
       { id: "mobo", status: "ok", title: "3 motherboard fan header(s) controllable", detail: "1 header(s) have no manual mode on this board." },
       { id: "cpu", status: "ok", title: "CPU temperature: coretemp/Package id 0" },
@@ -395,6 +395,7 @@ const demo = (() => {
     else if (path === "/api/settings/reset") st.cfg = clone(st.cfgBase);
     else if (path === "/api/token/rotate") { st.rev++; return { ok: true, result: { token: "demo-" + Math.random().toString(36).slice(2, 14) } }; }
     else if (path === "/api/rescan") {}
+    else if (path === "/api/token/read") st.readToken = body.enabled ? "demo-read-" + Math.random().toString(36).slice(2, 12) : null;
 
     st.rev++;
     return { ok: true, result: body };
@@ -436,7 +437,7 @@ async function poll(forceControls = false) {
     S = await api("/api/state");
     if (DEMO) setConn("warn", "Demo");
     else if (S.reconnecting) setConn("warn", "Reconnecting");
-    else setConn("live", "Live");
+    else setConn("live", S.access === "read" ? "Live · read-only" : "Live");
     renderKpis();
     renderSystem();
     const al = S.alerts || [], ab = $("#alertBanner");
@@ -987,6 +988,7 @@ function renderSettings() {
     sec("Access", null,
       el("ul", { class: "info" },
         el("li", {}, "Bridge address", el("b", {}, `${m.bind}:${m.port}`)),
+        el("li", {}, "Service", el("b", {}, m.tls ? "HTTPS (self-signed unless you set your own certificate)" : "Plain HTTP — sudo thermalhub-setup --tls adds HTTPS")),
         el("li", {}, "This device", el("b", {}, window.isSecureContext ? "Secure (HTTPS) — can install as app" : "Plain HTTP — use Tailscale to install as app")),
         el("li", {}, "Settings file", el("b", {}, m.settings_file))),
       el("p", { class: "hint" }, "Address and port are set in ", el("code", {}, m.config_file || "/etc/thermalhub/config.json"), " so a typo here can't lock you out."),
@@ -997,7 +999,13 @@ function renderSettings() {
           if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Other devices will need the new token — confirm"; setTimeout(() => { delete b.dataset.armed; b.textContent = "New token"; }, 4000); return; }
           try { const r = await api("/api/token/rotate", "POST", {}); token = r.result.token; store.set("thermalhub.token", token);
             b.replaceWith(el("div", { class: "fix" }, el("code", {}, token), copyBtn(token))); toast("New token saved on this device"); } catch (e) { toast(e.message, true); }
-        } }, "New token"))),
+        } }, "New token")),
+      el("div", { class: "row" }, el("label", {}, "Read-only link")),
+      el("p", { class: "hint" }, "For wall displays, Home Assistant or Prometheus: it shows everything and changes nothing."),
+      m.read_token ? el("div", { class: "fix" }, el("code", {}, `${location.origin}/#token=${m.read_token}`), copyBtn(`${location.origin}/#token=${m.read_token}`)) : null,
+      el("div", { class: "actions" },
+        el("button", { class: "btn sm", onclick: async () => { try { await api("/api/token/read", "POST", { enabled: true }); SET = await api("/api/settings"); renderSettings(); toast(m.read_token ? "New read-only link: the old one stops working" : "Read-only link created"); } catch (e) { toast(e.message, true); } } }, m.read_token ? "New read-only link" : "Create read-only link"),
+        m.read_token ? el("button", { class: "btn sm danger", onclick: async () => { try { await api("/api/token/read", "POST", { enabled: false }); SET = await api("/api/settings"); renderSettings(); toast("Read-only link removed"); } catch (e) { toast(e.message, true); } } }, "Remove") : null)),
   );
   updateSaveBar();
 }

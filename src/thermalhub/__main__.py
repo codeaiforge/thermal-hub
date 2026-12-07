@@ -39,6 +39,9 @@ DEFAULT_CONFIG = {
     "bind": "0.0.0.0",
     "port": 8420,
     "token": "",
+    "read_token": "",
+    "tls_cert": "",
+    "tls_key": "",
     "state_file": "/var/lib/thermalhub/state.json",
     "web_dir": os.path.join(HERE, "web"),
     "poll_interval": 2.0,
@@ -129,6 +132,12 @@ def main():
     worker.start()
 
     httpd = ThreadingHTTPServer((cfg["bind"], int(cfg["port"])), make_handler(ctl, cfg))
+    scheme = "http"
+    if cfg.get("tls_cert") and cfg.get("tls_key"):
+        from thermalhub.server import wrap_tls
+
+        wrap_tls(httpd, cfg["tls_cert"], cfg["tls_key"])
+        scheme = "https"
     httpd.daemon_threads = True
 
     def on_signal(signum, _frame):
@@ -138,7 +147,9 @@ def main():
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
-    log.info("ThermalHub %s listening on http://%s:%s (cpu sensor: %s)", __version__, cfg["bind"], cfg["port"], ctl.cpu_label)
+    log.info(
+        "ThermalHub %s listening on %s://%s:%s (cpu sensor: %s)", __version__, scheme, cfg["bind"], cfg["port"], ctl.cpu_label
+    )
     try:
         httpd.serve_forever()
     finally:

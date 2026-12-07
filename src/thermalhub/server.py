@@ -15,6 +15,17 @@ from .util import ApiError
 log = logging.getLogger("thermalhub.http")
 
 
+def wrap_tls(httpd, cert, key):
+    """Serve HTTPS. The handshake runs on first read, in the request's own thread, so a client that
+    connects and never speaks cannot block accept() for everyone else."""
+    import ssl
+
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(cert, key)
+    httpd.socket = tls.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
+
+
 def make_handler(ctl, cfg):
     web_dir = os.path.realpath(cfg["web_dir"])
 
@@ -36,11 +47,15 @@ def make_handler(ctl, cfg):
             self.end_headers()
             self.wfile.write(body)
 
-        def _authed(self):
+        def _access(self):
+            """ "full", "read" (the optional read-only token: GET routes only) or None."""
             hdr = self.headers.get("Authorization", "")
-            given = hdr[7:] if hdr.startswith("Bearer ") else ""
-            token = cfg["token"]  # read per request: the token can be rotated at runtime
-            return bool(token) and hmac.compare_digest(given.encode(), token.encode())
+            given = hdr[7:].encode() if hdr.startswith("Bearer ") else b""
+            # read per request: both tokens can be changed at runtime
+            for level, token in (("full", cfg["token"]), ("read", cfg.get("read_token"))):
+                if token and hmac.compare_digest(given, token.encode()):
+                    return level
+            return None
 
         def _body(self):
             n = int(self.headers.get("Content-Length") or 0)
@@ -60,11 +75,14 @@ def make_handler(ctl, cfg):
         def _api(self, method, path, query=""):
             if path == "/api/health":
                 return self._send(200, {"ok": True})
-            if not self._authed():
+            access = self._access()
+            if not access:
                 return self._send(401, {"error": "invalid or missing token"})
+            if access == "read" and method != "GET":
+                return self._send(403, {"error": "this is a read-only token: it can view but not change anything"})
             try:
                 if method == "GET" and path == "/api/state":
-                    return self._send(200, ctl.snapshot())
+                    return self._send(200, {**ctl.snapshot(), "access": access})
                 if method == "GET" and path == "/api/settings":
                     return self._send(200, ctl.get_settings())
                 q = parse_qs(query)
@@ -88,6 +106,7 @@ def make_handler(ctl, cfg):
                         "/api/settings": ctl.update_settings,
                         "/api/settings/reset": ctl.reset_settings,
                         "/api/token/rotate": ctl.rotate_token,
+                        "/api/token/read": ctl.set_read_token,
                         "/api/rescan": ctl.rescan,
                     }
                     if path in routes:
