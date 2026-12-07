@@ -97,6 +97,11 @@ flowchart TB
   `release_duty` if the device has no curve memory).
 * `--release` after a crash only connects and hands back; it does not re-apply saved settings
   first, so it finishes well inside `TimeoutStopSec=30`.
+* After `kill -9`, the hand-back to a USB cooler can come up to about 20 s late. The process
+  cannot exit until the kernel has closed its USB HID connection, and that waits for any transfer
+  to the cooler that was in flight (`usbhid_close` → `usb_kill_urb`; 0.3–20 s measured on a
+  Kraken 2023). Meanwhile the cooler keeps ThermalHub's last duty, which is never below the
+  floors. See [#12](https://github.com/codeaiforge/thermal-hub/issues/12).
 
 ```mermaid
 sequenceDiagram
