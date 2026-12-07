@@ -95,3 +95,13 @@ def test_openrgb_hides_nzxt_and_applies(make_controller):
     assert openrgb.LOG[-1] == ("mode", "ASUS ROG STRIX Z490-E", "Breathing", [(255, 0, 0)], 2)
     with pytest.raises(ApiError):
         ctl.set_openrgb({"device": "2:NZXT Kraken 2023", "mode": "Static", "colors": ["#ff0000"]})
+
+
+def test_openrgb_first_try_right_after_boot(monkeypatch):
+    import time
+
+    from thermalhub.orgb import OrgbBackend
+
+    monkeypatch.setattr(time, "monotonic", lambda: 12.0)  # 12 s after boot, less than RETRY
+    b = OrgbBackend({"enabled": True})
+    assert b.ensure() and b.client is not None

@@ -24,7 +24,8 @@ class OrgbBackend:
         self.exclude = [e.lower() for e in cfg.get("exclude", ["NZXT"])]
         self.client = None
         self.error = None
-        self.last_try = 0.0
+        # Not 0.0: monotonic() counts from boot, so 0.0 skips the first try for RETRY s after boot.
+        self.last_try = float("-inf")
         self.lib = None
         if self.enabled:
             try:
