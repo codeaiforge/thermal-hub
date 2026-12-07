@@ -204,6 +204,9 @@ if [ -z "$CHIPS" ]; then
 fi
 if [ -n "$CHIPS" ]; then
   ok "fan controls found: $(echo $CHIPS | tr ' ' ',')"
+  if printf '%s\n' "$CHIPS" | grep -qx nct6687; then
+    warn "nct6687 (Nuvoton NCT6687D, common on MSI boards): the kernel's nct6683 driver shows its fans read-only; for control install the out-of-tree nct6687d driver"
+  fi
 elif dmesg 2>/dev/null | grep -qiE "(nct6775|it87|nct6683).*(ACPI|resource|busy)|ACPI.*conflict.*(0x2e|0x4e|0x290|0x295)"; then
   if [ "$ACPI_LAX" = 1 ]; then
     if command -v grubby >/dev/null; then
@@ -221,7 +224,7 @@ elif dmesg 2>/dev/null | grep -qiE "(nct6775|it87|nct6683).*(ACPI|resource|busy)
 elif [ "$POSTINST" = 1 ]; then
   warn "no motherboard fan controls found yet — run: sudo thermalhub-setup (it can also run sensors-detect)"
 else
-  warn "no motherboard fan controls found (the board may need a newer kernel or the out-of-tree it87 driver)"
+  warn "no motherboard fan controls found (the board may need a newer kernel, or an out-of-tree driver: it87 for newer ITE chips, nct6687d for MSI boards with an NCT6687D)"
 fi
 
 # --------------------------------------------------------------------------- udev rules + permissions

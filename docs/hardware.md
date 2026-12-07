@@ -29,6 +29,10 @@ Needs the board's Super I/O driver. `thermalhub-setup` tries `nct6775`, `nct6683
   `sudo thermalhub-setup --acpi-lax` adds `acpi_enforce_resources=lax` (reboot required).
   Understand the trade-off before enabling it.
 * **Newer ITE chips** may need the out-of-tree `it87` driver.
+* **Nuvoton NCT6687D** (many MSI boards, e.g. MPG Z490 Gaming Plus): the kernel's `nct6683` driver
+  loads and shows fan speeds, but its `pwmN` files are read-only and have no `pwmN_enable`, so the
+  headers appear read-only. Fan control needs the out-of-tree `nct6687d` driver, which ThermalHub
+  does not install.
 * Headers without `pwmN_enable` are shown read-only.
 * `pwmN` ↔ `fanN` pairing is assumed, which is true for nct67xx and amdgpu.
 
