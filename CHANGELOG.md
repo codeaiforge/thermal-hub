@@ -10,6 +10,9 @@ All notable changes to ThermalHub are documented here. The format follows
 
 - After a crash or `kill -9`, AIO coolers get their in-cooler fallback curve again; the release step
   re-applied saved settings first and was stopped by systemd before it handed over.
+- NVIDIA fan control (`--nvidia-control`) failed with "Insufficient Permissions": the service ran as
+  root but without `CAP_SYS_ADMIN`. Re-running `sudo thermalhub-setup` fixes existing installs.
+- Setup no longer reports "fan controls found" for NCT6687D boards whose headers are read-only.
 
 ## [0.1.0] — 2026-12-06
 

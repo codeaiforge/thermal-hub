@@ -345,12 +345,13 @@ if command -v nvidia-smi >/dev/null || [ -e /proc/driver/nvidia ]; then
     note "NVIDIA only allows fan control to root. Allowing it runs ThermalHub as root (less isolation)."
     if ask "Allow NVIDIA fan control?"; then NVIDIA=1; else NVIDIA=-1; fi
   fi
-  if [ "$NVIDIA" = 1 ]; then
+  if [ "$NVIDIA" = 1 ] || { [ "$NVIDIA" = 0 ] && [ -f "$DROPIN" ]; }; then
+    # NVML checks CAP_SYS_ADMIN, which the unit's empty CapabilityBoundingSet takes even from root.
     install -d "$(dirname "$DROPIN")"
-    printf '[Service]\nUser=root\nGroup=root\n' > "$DROPIN"; ok "ThermalHub runs as root: NVIDIA fans controllable"
+    printf '[Service]\nUser=root\nGroup=root\nCapabilityBoundingSet=CAP_SYS_ADMIN\n' > "$DROPIN"
+    ok "ThermalHub runs as root: NVIDIA fans controllable"
   elif [ "$NVIDIA" = -1 ]; then
     rm -f "$DROPIN"; ok "NVIDIA fans read-only (ThermalHub runs as '$SVC_USER')"
-  elif [ -f "$DROPIN" ]; then ok "NVIDIA fan control stays enabled"
   else ok "NVIDIA fans read-only (enable: sudo thermalhub-setup --nvidia-control)"; fi
 fi
 
