@@ -33,6 +33,7 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .dot.live{background:var(--ok);box-shadow:0 0 0 3px #3ddc9730}
 .dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)}
 .banner{display:none;margin:4px 0 12px;padding:10px 12px;border-radius:10px;background:#8b7bff1a;border:1px solid #8b7bff55;font-size:13px}
+.banner.alert{background:#ff5d6c1f;border-color:#ff5d6c88}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
 .kpi .lbl{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
@@ -166,6 +167,7 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
     <div class="pill" title="Connection"><span class="dot" id="dot"></span><span id="conn">Connecting…</span></div>
   </header>
 
+  <div class="banner alert" id="alertBanner" role="alert"></div>
   <div class="banner" id="demoBanner"><b>Demo mode.</b> No ThermalHub service reachable from this page, so readings are simulated and nothing touches hardware. Install ThermalHub on the PC and open <code>http://&lt;pc&gt;:8420</code> to control real hardware.</div>
 
   <section class="kpis">
@@ -278,7 +280,7 @@ const demo = (() => {
     presets: { "Quiet": {}, "Gaming": {} },
     orgbActive: { "0:ASUS ROG STRIX Z490-E GAMING": "Static", "1:Kingston Fury DDR4": "Spectrum Cycle" },
   };
-  st.cfgBase = { pump_min_duty: 60, fan_min_duty: 20, case_fan_min_duty: 20, gpu_fan_min_duty: 25, release_duty: 70, poll_interval: 2, cpu_sensor: "auto", hwmon: true, nvidia: true,
+  st.cfgBase = { pump_min_duty: 60, fan_min_duty: 20, case_fan_min_duty: 20, gpu_fan_min_duty: 25, release_duty: 70, alert_webhook: "", poll_interval: 2, cpu_sensor: "auto", hwmon: true, nvidia: true,
     openrgb: { enabled: true, host: "127.0.0.1", port: 6742, exclude: ["NZXT"] },
     fallback_curves: { pump: [[20, 60], [30, 70], [40, 85], [50, 100]], fan: [[20, 25], [30, 40], [35, 60], [40, 80], [45, 100]] } };
   st.cfg = JSON.parse(JSON.stringify(st.cfgBase));
@@ -423,6 +425,9 @@ async function poll(forceControls = false) {
     else setConn("live", "Live");
     renderKpis();
     renderSystem();
+    const al = S.alerts || [], ab = $("#alertBanner");
+    ab.style.display = al.length ? "block" : "none";
+    ab.replaceChildren(...al.map(a => el("div", {}, el("b", {}, "⚠ "), a.message)));
     const keys = S.devices.map(d => d.key).join() + "|" + (S.failed || []).map(f => f.name + f.error).join() + "|" + (S.channels || []).map(c => c.id + c.writable).join() + "|" + (S.openrgb?.connected ? (S.openrgb.devices || []).map(d => d.id + d.modes.length).join() : "off");
     if (forceControls || S.rev !== lastRev || keys !== lastKeys) {
       if (forceControls) for (const k in edits) delete edits[k];
@@ -916,7 +921,10 @@ function renderSettings() {
       slider("AIO fans", "fan_min_duty", 0, 100, "%", v => v < 15 ? "Low floors can stop fans entirely on some models." : ""),
       slider("Case fans", "case_fan_min_duty", 0, 100, "%", v => v < 15 ? "Some fans stop below ~20%; make sure that's intended." : ""),
       slider("GPU fans", "gpu_fan_min_duty", 0, 100, "%"),
-      slider("When ThermalHub stops", "release_duty", 30, 100, "%", () => "Fixed duty left on AIO fans that have no in-cooler curve, if ThermalHub stops while they run a ThermalHub curve.")),
+      slider("When ThermalHub stops", "release_duty", 30, 100, "%", () => "Fixed duty left on AIO fans that have no in-cooler curve, if ThermalHub stops while they run a ThermalHub curve."),
+      el("div", { class: "row" }, el("label", {}, "Alert webhook"), el("input", { type: "text", inputmode: "url", value: draft.alert_webhook || "", placeholder: "https://… (optional)",
+        oninput: ev => { draft.alert_webhook = ev.target.value.trim(); updateSaveBar(); } })),
+      el("p", { class: "hint" }, "A stopped pump or fan shows a banner here and is logged. With a URL, ThermalHub also POSTs the alert as JSON (title, message, id, state).")),
     sec("In-cooler fallback curves", "Stored in the cooler: used by default and whenever ThermalHub stops while a pump or AIO fan runs a ThermalHub curve. Follows coolant temperature.",
       el("div", { class: "fbgrid" },
         el("div", {}, el("div", { class: "row" }, el("label", {}, "Pump")), curveEditor({ points: draft.fallback_curves.pump, domain: [20, 60], floor: draft.pump_min_duty, color: "#3fb8e8", onChange: updateSaveBar })),

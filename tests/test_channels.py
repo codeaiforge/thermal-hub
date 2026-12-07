@@ -173,3 +173,32 @@ def test_response_time_smooths(make_controller):
     assert ctl._curve_temp(ch, cfg, 40) == 40
     assert ctl._curve_temp(ch, cfg, 60) == 45
     assert ctl.set_channel({"id": NCT2, **cfg})["response"] == 8
+
+
+def test_stall_alert_after_spinning_and_clear(make_controller, hwmon, monkeypatch):
+    ctl = make_controller()
+    sent = []
+    monkeypatch.setattr(ctl, "_notify", sent.append)
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 50})
+    ctl._check_stalls(now=0)  # fake fan1 spins: remembered as a real fan
+    with open(f"{hwmon['nct']}/fan1_input", "w") as f:
+        f.write("0")
+    ctl._check_stalls(now=1)
+    assert not ctl.alerts  # not yet STALL_SECONDS
+    ctl._check_stalls(now=12)
+    assert list(ctl.alerts) == [NCT1] and sent[-1]["state"] == "alert"
+    assert ctl.snapshot()["alerts"][0]["id"] == NCT1
+    with open(f"{hwmon['nct']}/fan1_input", "w") as f:
+        f.write("900")
+    ctl._check_stalls(now=13)
+    assert not ctl.alerts and sent[-1]["state"] == "cleared"
+
+
+def test_no_stall_alert_for_empty_header_or_low_duty(make_controller, hwmon):
+    ctl = make_controller()
+    with open(f"{hwmon['nct']}/fan2_input", "w") as f:
+        f.write("0")  # never spun: empty header
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 80})
+    ctl._check_stalls(now=0)
+    ctl._check_stalls(now=60)
+    assert NCT2 not in ctl.alerts

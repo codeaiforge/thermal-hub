@@ -33,6 +33,8 @@ def test_migrate_v1():
         {"openrgb": {"host": "bad host;rm"}},
         {"poll_interval": 0.1},
         {"cpu_sensor": "nope"},
+        {"alert_webhook": "file:///etc/passwd"},
+        {"alert_webhook": "https://x y"},
     ],
 )
 def test_settings_rejected(patch, cfg):

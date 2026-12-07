@@ -47,6 +47,7 @@ DEFAULT_CONFIG = {
     "case_fan_min_duty": 20,
     "gpu_fan_min_duty": 25,
     "release_duty": 70,
+    "alert_webhook": "",
     "cpu_sensor": "auto",
     "hwmon": True,
     "nvidia": True,

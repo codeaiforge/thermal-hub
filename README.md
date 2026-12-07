@@ -144,6 +144,7 @@ HTTPS and a private address without opening router ports. Never port-forward 842
 | Minimum speeds | Pump 60 %, AIO fans 20 %, case fans 20 %, GPU fans 25 % (or the GPU's own minimum), enforced by the service; no client or preset can go below them |
 | Sane curves | Duty can never fall as temperature rises; points are clamped to the floor |
 | Lost sensor | A curve whose sensor stops reporting runs its fans at 100 % |
+| Stalled fan | A pump, or a fan above 30 % duty, that has spun and then reads 0 rpm for 10 s raises an alert: dashboard banner, journal and an optional webhook |
 | Hand-back | On every stop, including crashes and `kill -9` (`ExecStopPost=thermalhub --release`), motherboard/AMD fans return to their recorded BIOS mode, NVIDIA fans to the driver, and AIO channels on a ThermalHub curve get an in-cooler fallback curve |
 | Untouched by default | Motherboard and GPU fans stay on *Auto* until you change them |
 | Coexistence | NZXT devices are hidden from OpenRGB, and conflicting fan daemons are detected |
@@ -164,6 +165,7 @@ can never lock you out.
 | `pump_min_duty` | `60` | Pump floor (never below 20) |
 | `fan_min_duty` / `case_fan_min_duty` / `gpu_fan_min_duty` | `20` / `20` / `25` | Fan floors |
 | `release_duty` | `70` | Duty left on AIO fans without an in-cooler curve when ThermalHub stops |
+| `alert_webhook` | empty | URL that receives stall alerts as a JSON POST (`title`, `message`, `id`, `state`) |
 | `cpu_sensor` | `auto` | `coretemp`, `k10temp`, `zenpower` … |
 | `poll_interval` | `2.0` | Seconds |
 | `hwmon` / `nvidia` | `true` | Backends on/off |

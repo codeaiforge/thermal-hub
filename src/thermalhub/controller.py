@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 import time
+import urllib.request
 
 from .hwmon import HwmonBackend
 from .lc import LcBackend
@@ -37,6 +38,8 @@ log = logging.getLogger("thermalhub")
 SPEEDS = ["slowest", "slower", "normal", "faster", "fastest"]
 STATE_KEYS = ("channels", "color", "lcd", "openrgb")
 COMBINED = ("max:", "avg:")  # combined curve sources: max:a|b, avg:a|b
+STALL_SECONDS = 10  # 0 rpm for this long counts as a stall
+STALL_MIN_DUTY = 30  # fans may stop on purpose below this (zero-rpm modes); pumps never may
 
 
 def _hex_ok(c):
@@ -90,6 +93,9 @@ class Controller:
         self.curve_t = {}  # per-channel smoothed temperature (curve "response")
         self.curve_ref = {}  # per-channel temperature of the last duty change (curve "hysteresis")
         self.curve_missing = set()
+        self.spun = set()  # channels seen spinning: empty headers (always 0 rpm) never alert
+        self.stall_since = {}
+        self.alerts = {}
         if not self.cpu_path:
             log.warning("no CPU temperature sensor found; CPU curves will run at 100%")
 
@@ -560,9 +566,63 @@ class Controller:
                 "openrgb": self.orgb.describe(),
                 "settings": {k: self.state[k] for k in ("color", "lcd", "openrgb")},
                 "presets": sorted(self.state["presets"]),
+                "alerts": list(self.alerts.values()),
                 "reconnecting": self.need_reconnect,
                 "system": self.sysmon.data,
             }
+
+    # ------------------------------------------------------------------ alerts
+    def _check_stalls(self, now=None):
+        """Alert when a fan that has spun reads 0 rpm for STALL_SECONDS at a duty where it should
+        turn (any duty for pumps), and clear the alert when it spins again."""
+        now = time.monotonic() if now is None else now
+        for ch in self.channels().values():
+            try:
+                r = ch.read()
+            except Exception:
+                continue
+            rpm, duty = r.get("rpm"), r.get("duty")
+            if rpm is None:
+                continue  # no tachometer
+            if rpm > 0:
+                self.spun.add(ch.id)
+            if rpm == 0 and ch.id in self.spun and (ch.kind == "pump" or (duty or 0) >= STALL_MIN_DUTY):
+                since = self.stall_since.setdefault(ch.id, now)
+                if ch.id not in self.alerts and now - since >= STALL_SECONDS:
+                    what = "Pump" if ch.kind == "pump" else "Fan"
+                    a = {
+                        "id": ch.id,
+                        "kind": "stall",
+                        "since": time.time(),
+                        "message": f"{what} stopped: {ch.label} ({ch.group}) reads 0 rpm at {round(duty or 0)} % duty",
+                    }
+                    self.alerts[ch.id] = a
+                    log.warning("%s", a["message"])
+                    self._notify({**a, "state": "alert"})
+                    self.rev += 1
+            else:
+                self.stall_since.pop(ch.id, None)
+                a = self.alerts.pop(ch.id, None)
+                if a:
+                    log.info("%s: spinning again", ch.id)
+                    self._notify({**a, "state": "cleared", "message": f"Spinning again: {ch.label} ({ch.group})"})
+                    self.rev += 1
+
+    def _notify(self, alert):
+        url = self.cfg.get("alert_webhook")
+        if not url:
+            return
+
+        def post():
+            req = urllib.request.Request(
+                url, data=json.dumps({"title": "ThermalHub", **alert}).encode(), headers={"Content-Type": "application/json"}
+            )
+            try:
+                urllib.request.urlopen(req, timeout=10).read()
+            except Exception as e:
+                log.warning("alert webhook failed: %s", e)
+
+        threading.Thread(target=post, name="webhook", daemon=True).start()
 
     # ------------------------------------------------------------------ loop
     def loop(self):
@@ -595,6 +655,7 @@ class Controller:
                             self._run_curve(ch, cfg)
                         except Exception as e:
                             log.error("%s: curve write failed: %s", ch.id, e)
+                self._check_stalls()
                 if self.orgb.ensure():
                     self._apply_openrgb()
             self.stop.wait(self.cfg["poll_interval"])

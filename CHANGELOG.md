@@ -8,6 +8,8 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- Stall alerts: a pump, or a fan above 30 % duty, that has spun and then reads 0 rpm for 10 s
+  shows a dashboard banner, is logged, and is POSTed to an optional `alert_webhook` (#7).
 - `thermalhub --report`: a paste-ready hardware report (system, versions, diagnose output) for
   the Hardware support issue form; docs/hardware.md lists the hardware verified so far (#11).
 - A curve can follow the hottest or the average of several sensors (`max:a|b`, `avg:a|b`); if any

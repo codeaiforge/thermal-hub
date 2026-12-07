@@ -16,7 +16,8 @@ Base URL `http://<host>:8420`. Every endpoint except `/api/health` requires
 `/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
 note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl
 devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `settings`,
-`presets`, `failed` and `rev` (increments whenever settings change).
+`presets`, `failed`, `alerts` (active stall alerts: id, kind, message, since) and `rev`
+(increments whenever settings or alerts change).
 
 ## Fans and pumps
 

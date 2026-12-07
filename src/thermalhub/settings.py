@@ -20,6 +20,7 @@ EDITABLE = (
     "case_fan_min_duty",
     "gpu_fan_min_duty",
     "release_duty",
+    "alert_webhook",
     "poll_interval",
     "cpu_sensor",
     "hwmon",
@@ -100,6 +101,10 @@ def validate(patch, cfg, cpu_chips):
             clean[k] = _int(v, "Fan minimum", 0, 100)
         elif k == "release_duty":
             clean[k] = _int(v, "Stop duty", 30, 100)
+        elif k == "alert_webhook":
+            if not isinstance(v, str) or len(v) > 500 or (v and not re.match(r"^https?://\S+$", v)):
+                raise ApiError("Alert webhook must be empty or an http(s) URL")
+            clean[k] = v
         elif k == "poll_interval":
             try:
                 x = float(v)
