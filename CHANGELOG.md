@@ -6,6 +6,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-07
+
+Catches up with what comparable tools offer: curves from several sensors, tunable smoothing, stall
+alerts, stable OpenRGB ids and a hardware report.
+
 ### Added
 
 - Stall alerts: a pump, or a fan above 30 % duty, that has spun and then reads 0 rpm for 10 s
@@ -81,7 +86,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/codeaiforge/thermal-hub/releases/tag/v0.1.0
