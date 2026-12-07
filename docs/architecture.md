@@ -40,8 +40,10 @@ Channel ids are stable across reboots: `lc:<device-slug>:<channel>`,
 Every `poll_interval` seconds (default 2) the controller samples system metrics, reads every
 liquidctl device, refreshes temperature sources and smooths them (fast rise, slow fall), then
 evaluates each `curve` channel and writes only when the duty changes by ≥ 2 points. It then
-checks every tachometer for stalls. Devices that fail are re-initialised; failed devices are
-retried every 60 s.
+checks every tachometer for stalls, stores a history sample every 10 s (24 h in memory, also
+published over MQTT when enabled) and fires preset rules whose time or power profile has just
+been reached. A fan being calibrated is skipped by the curves and stall checks. Devices that fail
+are re-initialised; failed devices are retried every 60 s.
 
 ```mermaid
 sequenceDiagram
@@ -58,6 +60,8 @@ sequenceDiagram
     C->>D: write duty when it changed by 2 points or more
     L->>A: check every tachometer
     A-->>L: stall: banner, journal, webhook
+    L->>L: every 10 s: history sample, MQTT state
+    L->>L: preset rules: time reached or power profile changed
     L->>D: connect OpenRGB if needed, apply saved lighting
   end
 ```
