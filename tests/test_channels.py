@@ -113,3 +113,22 @@ def test_nvidia_read_only_without_root(monkeypatch):
     nv = nvidia.NvBackend()
     assert [c.modes for c in nv.channels()] == [["auto"], ["auto"]]
     assert "root" in nv.channels()[0].note
+
+
+def test_release_after_crash_only_hands_back(make_controller, cfg):
+    """--release after kill -9 must hand the AIO over without first re-applying saved settings,
+    which on real hardware outlasted TimeoutStopSec."""
+    import liquidctl
+
+    from thermalhub.controller import Controller
+
+    ctl = make_controller()
+    ctl.set_channel({"id": "lc:nzxt-kraken-2023:fan", "mode": "curve", "source": "cpu", "points": [[30, 30], [80, 100]]})
+    del ctl  # no release: simulated crash
+    rel = Controller(cfg, liquidctl.find_liquidctl_devices, with_lc=False)
+    assert rel.release_needs_lc()
+    liquidctl.CALLS.clear()
+    rel.lc.connect(liquidctl.find_liquidctl_devices)  # what __main__ --release does
+    rel.release(clean=False)
+    assert ("profile", "fan", [(20, 25), (30, 40), (35, 60), (40, 80), (45, 100)]) in liquidctl.CALLS
+    assert not [c for c in liquidctl.CALLS if c[0] in ("fixed", "color", "screen")]

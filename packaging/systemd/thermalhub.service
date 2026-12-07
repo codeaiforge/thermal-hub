@@ -13,7 +13,7 @@ ExecStart=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json
 ExecStopPost=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json --release
 Restart=always
 RestartSec=3
-TimeoutStopSec=15
+TimeoutStopSec=30
 StateDirectory=thermalhub
 StateDirectoryMode=0750
 # Hardening. ProtectKernelTunables stays off on purpose: it makes /sys read-only, which blocks

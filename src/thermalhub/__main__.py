@@ -109,7 +109,7 @@ def main():
         ctl = Controller(cfg, find_devices, with_lc=False)
         if ctl.release_needs_lc():
             try:
-                ctl.connect_lc()
+                ctl.lc.connect(find_devices)  # not connect_lc(): re-applying saved settings first can outlast TimeoutStopSec
             except Exception as e:
                 log.error("release: liquidctl connect failed: %s", e)
         ctl.release(clean=ctl.state.get("clean_stop", False))
