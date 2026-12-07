@@ -6,6 +6,9 @@ import copy
 import json
 import logging
 import os
+import re
+import shutil
+import subprocess
 import threading
 import time
 import urllib.request
@@ -99,12 +102,15 @@ class Controller:
         self.alerts = {}
         self.readings = {}  # {channel id: {"rpm", "duty"}} from the last poll
         self.history = History()
+        self.clock = None  # last "HH:MM" seen by the scheduler
+        self.power_profile = None
+        self.power_checked = float("-inf")
         if not self.cpu_path:
             log.warning("no CPU temperature sensor found; CPU curves will run at 100%")
 
     # ------------------------------------------------------------------ persistence
     def _load_state(self):
-        st = {"channels": {}, "color": {}, "lcd": {}, "openrgb": {}, "presets": {}, "hw_original": {}}
+        st = {"channels": {}, "color": {}, "lcd": {}, "openrgb": {}, "presets": {}, "hw_original": {}, "schedule": []}
         try:
             with open(self.cfg["state_file"]) as f:
                 st.update(json.load(f))
@@ -114,6 +120,7 @@ class Controller:
             log.error("could not read state file: %s", e)
         for k in ("channels", "color", "lcd", "openrgb", "presets", "hw_original"):
             st.setdefault(k, {})
+        st.setdefault("schedule", [])
         return migrate_v1(st)
 
     def save(self):
@@ -537,10 +544,72 @@ class Controller:
             self.save()
         return {"applied": name, "errors": errors}
 
+    # ------------------------------------------------------------------ automatic presets
+    PROFILES = ("power-saver", "balanced", "performance")
+
+    def set_schedule(self, body):
+        """{"rules": [{"at": "HH:MM", "preset": name} | {"profile": "performance", "preset": name}]}"""
+        rules = body.get("rules")
+        if not isinstance(rules, list) or len(rules) > 20:
+            raise ApiError("rules must be a list of at most 20")
+        clean = []
+        with self.lock:
+            for r in rules:
+                preset = str(r.get("preset", ""))
+                if preset not in self.state["presets"]:
+                    raise ApiError(f"no preset '{preset}'")
+                if "at" in r:
+                    at = str(r["at"])
+                    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+                        raise ApiError("time must be HH:MM")
+                    clean.append({"at": at, "preset": preset})
+                elif r.get("profile") in self.PROFILES:
+                    clean.append({"profile": r["profile"], "preset": preset})
+                else:
+                    raise ApiError(f"a rule needs a time or a power profile ({', '.join(self.PROFILES)})")
+            self.state["schedule"] = clean
+            self.save()
+        return clean
+
+    def _read_power_profile(self):
+        """power-profiles-daemon's active profile, or None if it isn't installed or running."""
+        if not shutil.which("powerprofilesctl"):
+            return None
+        try:
+            out = subprocess.run(["powerprofilesctl", "get"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:
+            return None
+        return out if out in self.PROFILES else None
+
+    def _run_schedule(self, now=None):
+        """Apply a preset when its time is reached or its power profile becomes active. Rules fire on
+        the change only, so a restart never overrides what was set by hand."""
+        now = time.localtime() if now is None else now
+        due = []
+        clock = time.strftime("%H:%M", now)
+        if clock != self.clock:
+            if self.clock is not None:
+                due += [r["preset"] for r in self.state["schedule"] if r.get("at") == clock]
+            self.clock = clock
+        if any("profile" in r for r in self.state["schedule"]) and time.monotonic() - self.power_checked >= 10:
+            self.power_checked = time.monotonic()
+            prof = self._read_power_profile()
+            if prof and prof != self.power_profile:
+                if self.power_profile is not None:
+                    due += [r["preset"] for r in self.state["schedule"] if r.get("profile") == prof]
+                self.power_profile = prof
+        for name in dict.fromkeys(due):
+            try:
+                errors = self.apply_preset({"name": name})["errors"]
+                log.info("schedule: applied preset '%s'%s", name, f" with errors: {errors}" if errors else "")
+            except ApiError as e:
+                log.warning("schedule: %s", e)
+
     def delete_preset(self, name):
         with self.lock:
             if self.state["presets"].pop(name, None) is None:
                 raise ApiError(f"no preset '{name}'", 404)
+            self.state["schedule"] = [r for r in self.state["schedule"] if r["preset"] != name]
             self.save()
         return {"deleted": name}
 
@@ -570,6 +639,8 @@ class Controller:
                 "settings": {k: self.state[k] for k in ("color", "lcd", "openrgb")},
                 "presets": sorted(self.state["presets"]),
                 "alerts": list(self.alerts.values()),
+                "schedule": self.state["schedule"],
+                "power_profile": self.power_profile,
                 "reconnecting": self.need_reconnect,
                 "system": self.sysmon.data,
             }
@@ -681,6 +752,7 @@ class Controller:
                             log.error("%s: curve write failed: %s", ch.id, e)
                 self._check_stalls()
                 self._record()
+                self._run_schedule()
                 if self.orgb.ensure():
                     self._apply_openrgb()
             self.stop.wait(self.cfg["poll_interval"])

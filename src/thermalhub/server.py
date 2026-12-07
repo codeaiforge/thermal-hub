@@ -103,6 +103,7 @@ def make_handler(ctl, cfg):
                         "/api/openrgb": ctl.set_openrgb,
                         "/api/presets": ctl.save_preset,
                         "/api/presets/apply": ctl.apply_preset,
+                        "/api/schedule": ctl.set_schedule,
                         "/api/settings": ctl.update_settings,
                         "/api/settings/reset": ctl.reset_settings,
                         "/api/token/rotate": ctl.rotate_token,

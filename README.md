@@ -164,7 +164,8 @@ Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`
    `sudo thermalhub-setup --link`.
 2. On a phone, use *Add to Home Screen*.
 3. Open **Settings** (gear icon) and check that every item in the **Setup** list is green.
-4. Pick a mode per fan, press **Apply**, and save combinations as **Presets**.
+4. Pick a mode per fan, press **Apply**, and save combinations as **Presets**. Under
+   **Automatically**, presets can switch at a time of day or with the power profile.
 
 **Away from home / install as an app on every device:** use
 [Tailscale](https://tailscale.com) and run `sudo tailscale serve --bg 8420` on the PC. You get

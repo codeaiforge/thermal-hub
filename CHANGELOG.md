@@ -8,6 +8,8 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- Automatic presets: apply a preset at a time of day, or when the power profile
+  (power-profiles-daemon) changes; set under **Presets → Automatically** (#15).
 - Optional read-only token: **Settings → Access → Create read-only link** gives a link that can view
   everything (dashboard, history, `/metrics`) and change nothing (#16).
 - Optional HTTPS: `sudo thermalhub-setup --tls` makes a self-signed certificate, or set `tls_cert`

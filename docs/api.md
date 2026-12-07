@@ -25,7 +25,7 @@ every other route; in Prometheus use `authorization: {credentials: <token>}` in 
 `/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
 note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl
 devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `settings`,
-`presets`, `failed`, `alerts` (active stall alerts: id, kind, message, since) and `rev`
+`presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active stall alerts: id, kind, message, since) and `rev`
 (increments whenever settings or alerts change).
 
 ## Fans and pumps
@@ -62,6 +62,7 @@ curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of
 |---|---|---|
 | POST | `/api/presets` | `{"name"}` — save current settings |
 | POST | `/api/presets/apply` | `{"name"}` |
+| POST | `/api/schedule` | `{"rules": [{"at": "22:00", "preset": "Quiet"}, {"profile": "performance", "preset": "Gaming"}]}` replaces the automatic rules (at most 20). Profiles: `power-saver`, `balanced`, `performance` (power-profiles-daemon). A rule fires when its time is reached or its profile becomes active, never at start-up |
 | DELETE | `/api/presets/<name>` | — |
 
 ## Settings and maintenance

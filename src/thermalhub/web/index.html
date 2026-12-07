@@ -61,7 +61,7 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 input[type=range]{flex:1;accent-color:var(--accent);min-width:120px;height:28px}
 .num{font-variant-numeric:tabular-nums;min-width:46px;text-align:right;font-weight:600}
 select{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;flex:1;min-width:0}
-input[type=text],input[type=password],input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;flex:1;min-width:0}
+input[type=text],input[type=password],input[type=number],input[type=time]{color-scheme:dark;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;flex:1;min-width:0}
 .btn{border:1px solid var(--line);background:var(--panel2);padding:8px 13px;border-radius:9px;cursor:pointer;font-size:13.5px;white-space:nowrap}
 .btn:hover{border-color:#3a414c}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
@@ -113,6 +113,7 @@ input[type=text],input[type=password],input[type=number]{background:var(--panel2
 .cores i{display:block;background:var(--accent);border-radius:2px 2px 0 0;min-height:2px;transition:height .4s}
 .sysmeta{color:var(--muted);font-size:12.5px;display:flex;gap:14px;flex-wrap:wrap}
 .sens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.subh{font-size:13px;margin:16px 0 2px;font-weight:650}
 .sens h3{font-size:12px;color:var(--muted);font-weight:600;margin:0 0 4px}
 .sens ul{list-style:none;margin:0;padding:0;font-size:12.5px}
 .sens li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px dashed var(--line)}
@@ -198,6 +199,7 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
       <p class="desc">Save every current setting (curves, lighting, screen) under a name.</p>
       <div class="row"><input type="text" id="presetName" placeholder="e.g. Quiet night" maxlength="40"><button class="btn primary" id="presetSave">Save</button></div>
       <div class="presets" id="presetList"></div>
+      <div id="schedule"></div>
     </div>
     <div class="card">
       <h2>Devices</h2>
@@ -359,6 +361,7 @@ const demo = (() => {
       ] },
       settings: { color: st.settings.color, lcd: st.settings.lcd, openrgb: st.settings.openrgb },
       presets: Object.keys(st.presets).sort(),
+      schedule: st.schedule || [{ at: "23:00", preset: "Quiet" }, { profile: "performance", preset: "Gaming" }], power_profile: "balanced",
       system: (() => {
         const cores = Array.from({ length: 16 }, (_, i) => Math.max(1, Math.min(100, 30 + 25 * Math.sin(s / 7 + i) + 20 * Math.random())));
         const used = 14.2e9 + 1.5e9 * Math.sin(s / 40);
@@ -382,6 +385,7 @@ const demo = (() => {
     else if (path === "/api/lcd") (st.settings.lcd[body.device] ||= {})[body.action] = body.value;
     else if (path === "/api/openrgb") { st.settings.openrgb[body.device] = { mode: body.mode, colors: body.colors, speed: body.speed }; st.orgbActive[body.device] = body.mode; }
     else if (path === "/api/presets") st.presets[body.name] = {};
+    else if (path === "/api/schedule") st.schedule = body.rules;
     else if (path === "/api/presets/apply") {}
     else if (path.startsWith("/api/presets/")) delete st.presets[decodeURIComponent(path.slice(13))];
     else if (path === "/api/settings" && opts.method === "GET") return { values: clone(st.cfg), defaults: clone(st.cfgBase), overridden: [], meta: { version: "0.2.0", bind: "0.0.0.0", port: 8420, config_file: "/etc/thermalhub/config.json", settings_file: "/var/lib/thermalhub/settings.json", cpu_chips: ["acpitz", "coretemp", "nct6798", "nvme"], cpu_sensor_now: "coretemp/Package id 0", running_as_root: false, tls: false, read_token: st.readToken || null }, setup: [
@@ -513,6 +517,34 @@ function renderSystem() {
   $("#sysSensors").replaceChildren(
     el("div", {}, el("h3", {}, "Temperature sensors"), el("ul", {}, temps.length ? temps : el("li", {}, el("span", {}, "none exposed")))),
     el("div", {}, el("h3", {}, "Fan sensors"), el("ul", {}, fans.length ? fans : el("li", {}, el("span", {}, "none exposed — load your board’s sensor driver (e.g. nct6775, it87)")))));
+}
+
+/* ------------------------------------------------------------------ automatic presets */
+const PROFILE_LABEL = { "power-saver": "Power saver", balanced: "Balanced", performance: "Performance" };
+const schedDraft = { kind: "at", at: "22:00", profile: "performance", preset: "" };
+function renderSchedule() {
+  const box = $("#schedule");
+  if (!S.presets?.length) return box.replaceChildren();
+  const rules = S.schedule || [];
+  const save = async next => { try { await api("/api/schedule", "POST", { rules: next }); await poll(true); } catch (e) { toast(e.message, true); } };
+  if (!S.presets.includes(schedDraft.preset)) schedDraft.preset = S.presets[0];
+  const when = schedDraft.kind === "at"
+    ? el("input", { type: "time", value: schedDraft.at, style: "flex:none", oninput: ev => (schedDraft.at = ev.target.value) })
+    : el("select", { style: "flex:none", onchange: ev => (schedDraft.profile = ev.target.value) },
+        Object.entries(PROFILE_LABEL).map(([k, t]) => el("option", { value: k, selected: k === schedDraft.profile }, t)));
+  box.replaceChildren(
+    el("h3", { class: "subh" }, "Automatically"),
+    el("p", { class: "desc" }, "Apply a preset at a time of day, or when the power profile changes",
+      S.power_profile ? ` (now: ${PROFILE_LABEL[S.power_profile] || S.power_profile}).` : " (power profiles need power-profiles-daemon)."),
+    ...rules.map((r, i) => el("div", { class: "preset" },
+      el("span", {}, r.at ? `At ${r.at}` : `On ${PROFILE_LABEL[r.profile] || r.profile}`, " → ", el("b", {}, r.preset)),
+      el("button", { class: "btn sm danger", title: "Remove", onclick: () => save(rules.filter((_, j) => j !== i)) }, "✕"))),
+    el("div", { class: "row" },
+      el("select", { style: "flex:none", onchange: ev => { schedDraft.kind = ev.target.value; renderSchedule(); } },
+        [["at", "At"], ["profile", "On power profile"]].map(([k, t]) => el("option", { value: k, selected: k === schedDraft.kind }, t))),
+      when,
+      el("select", { style: "min-width:9em", onchange: ev => (schedDraft.preset = ev.target.value) }, S.presets.map(n => el("option", { value: n, selected: n === schedDraft.preset }, n))),
+      el("button", { class: "btn", onclick: () => save([...rules, schedDraft.kind === "at" ? { at: schedDraft.at, preset: schedDraft.preset } : { profile: schedDraft.profile, preset: schedDraft.preset }]) }, "Add")));
 }
 
 /* ------------------------------------------------------------------ chart */
@@ -907,6 +939,7 @@ function renderControls() {
     el("button", { class: "btn sm primary", onclick: async ev => { ev.target.disabled = true; try { const r = await api("/api/presets/apply", "POST", { name: n }); toast(r.result?.errors?.length ? "Applied with errors: " + r.result.errors.join("; ") : `“${n}” applied`, !!r.result?.errors?.length); await poll(true); } catch (e) { toast(e.message, true); } ev.target.disabled = false; } }, "Apply"),
     el("button", { class: "btn sm danger", title: "Delete", onclick: async ev => { const b = ev.currentTarget; if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Delete?"; setTimeout(() => { delete b.dataset.armed; b.textContent = "✕"; }, 3000); return; } try { await api("/api/presets/" + encodeURIComponent(n), "DELETE"); await poll(true); } catch (e) { toast(e.message, true); } } }, "✕")))
     : [el("div", { class: "empty" }, "No presets yet.")]));
+  renderSchedule();
   // devices
   $("#devInfo").replaceChildren(...S.devices.map(d => el("div", { style: "margin-bottom:10px" },
     el("div", {}, el("b", {}, d.name)),

@@ -139,3 +139,34 @@ def test_openrgb_ids_survive_reorder_and_old_ids_are_rekeyed(make_controller):
     # a hotplug that reorders the list no longer moves settings to another device
     ctl.orgb.client.devices.reverse()
     assert ctl.orgb.find("Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58").name == "Kingston Fury DDR4"
+
+
+def test_schedule_applies_presets_on_time_and_power_profile(make_controller, monkeypatch):
+    import time
+
+    ctl = make_controller()
+    nct = "hw:nct6798.hwmon1:pwm1"
+    ctl.set_channel({"id": nct, "mode": "fixed", "duty": 30})
+    ctl.save_preset({"name": "Quiet"})
+    ctl.set_channel({"id": nct, "mode": "fixed", "duty": 90})
+    ctl.save_preset({"name": "Loud"})
+    with pytest.raises(ApiError):
+        ctl.set_schedule({"rules": [{"at": "25:00", "preset": "Quiet"}]})
+    with pytest.raises(ApiError):
+        ctl.set_schedule({"rules": [{"at": "22:00", "preset": "nope"}]})
+    ctl.set_schedule({"rules": [{"at": "22:00", "preset": "Quiet"}, {"profile": "performance", "preset": "Loud"}]})
+
+    profile = ["balanced"]
+    monkeypatch.setattr(ctl, "_read_power_profile", lambda: profile[0])
+    at = lambda hm: time.strptime(f"2026-12-07 {hm}", "%Y-%m-%d %H:%M")  # noqa: E731
+    ctl._run_schedule(at("22:00"))  # first look after start: nothing fires, not even the 22:00 rule
+    assert ctl.state["channels"][nct]["duty"] == 90
+    ctl._run_schedule(at("21:59"))
+    ctl._run_schedule(at("22:00"))  # the time is reached
+    assert ctl.state["channels"][nct]["duty"] == 30
+    profile[0] = "performance"
+    ctl.power_checked = float("-inf")
+    ctl._run_schedule(at("22:01"))  # the profile changes
+    assert ctl.state["channels"][nct]["duty"] == 90
+    ctl.delete_preset("Loud")
+    assert ctl.state["schedule"] == [{"at": "22:00", "preset": "Quiet"}]
