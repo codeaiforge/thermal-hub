@@ -4,12 +4,19 @@ ThermalHub is a single Python process (`python -m thermalhub`) run by systemd as
 user `thermalhub`. It has no runtime dependencies beyond liquidctl, openrgb-python and
 nvidia-ml-py, and serves its own dashboard.
 
-```text
- browser / PWA ──HTTP──▶ server.py ──▶ controller.py ──┬─▶ lc.py      liquidctl (USB HID)
-   (token auth)            static web/                  ├─▶ hwmon.py   /sys/class/hwmon/*/pwmN
-                                                        ├─▶ nvidia.py  NVML
-                                                        ├─▶ orgb.py    OpenRGB SDK (TCP 6742)
-                                                        └─▶ sysmon.py  /proc, /sys (read-only)
+```mermaid
+flowchart TB
+  client["Browser or installed app"] -- "HTTP, bearer token" --> server
+  subgraph proc["thermalhub process · runs as user thermalhub"]
+    server["server.py<br/>API + static web/"] --> ctl["controller.py<br/>validation · floors · loop · alerts"]
+    ctl <--> state[("state.json<br/>settings.json")]
+    ctl --> lc["lc.py"] & hw["hwmon.py"] & nv["nvidia.py"] & orgb["orgb.py"] & sys["sysmon.py"]
+  end
+  lc --> usb["liquidctl<br/>USB HID"]
+  hw --> sysfs["/sys/class/hwmon<br/>pwmN"]
+  nv --> nvml["NVML"]
+  orgb --> sdk["OpenRGB SDK<br/>TCP 6742"]
+  sys --> procfs["/proc, /sys<br/>read-only"]
 ```
 
 ## Channels
@@ -32,15 +39,55 @@ Channel ids are stable across reboots: `lc:<device-slug>:<channel>`,
 
 Every `poll_interval` seconds (default 2) the controller samples system metrics, reads every
 liquidctl device, refreshes temperature sources and smooths them (fast rise, slow fall), then
-evaluates each `curve` channel and writes only when the duty changes by ≥ 2 points. Devices that
-fail are re-initialised; failed devices are retried every 60 s.
+evaluates each `curve` channel and writes only when the duty changes by ≥ 2 points. It then
+checks every tachometer for stalls. Devices that fail are re-initialised; failed devices are
+retried every 60 s.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant L as Poll loop
+  participant S as Temperature sources
+  participant C as Curve channels
+  participant D as Devices
+  participant A as Alerts
+  loop every poll_interval (2 s)
+    L->>D: read liquidctl status, sample /proc and /sys
+    L->>S: refresh readings, smooth each one (EMA)
+    L->>C: evaluate every channel on Curve
+    C->>D: write duty when it changed by 2 points or more
+    L->>A: check every tachometer
+    A-->>L: stall: banner, journal, webhook
+    L->>D: connect OpenRGB if needed, apply saved lighting
+  end
+```
+
+A curve turns readings into a duty in this order:
+
+```mermaid
+flowchart TB
+  src["Source readings, each smoothed<br/>(fast rise, slow fall)"] --> t["Curve temperature<br/>one source, or several combined:<br/>max:a#124;b hottest · avg:a#124;b average"]
+  t --> miss{"Any member<br/>without a reading?"}
+  miss -- yes --> full["100 %"]
+  miss -- no --> resp["Response time<br/>optional extra smoothing"]
+  resp --> hyst["Hysteresis<br/>hold inside the band,<br/>except at the floor or 100 %"]
+  hyst --> interp["Interpolate between<br/>the curve's points"]
+  interp --> clamp["Clamp to the floor<br/>and the hardware maximum"]
+  full --> clamp
+  clamp --> write{"Changed by<br/>2 points or more?"}
+  write -- yes --> out["Write the duty"]
+  write -- no --> keep["Keep the current duty"]
+```
 
 ## Safety
 
 * **Floors** (`Controller.floor`) are applied in validation, so they bind every caller: API,
   presets, saved state and settings changes. Raising a floor re-applies all channels at once.
 * **Monotonic curves**: validation forces each point to be at least the previous one.
-* **Missing source** → 100 %.
+* **Missing source** → 100 %, including when any member of a combined source is missing.
+* **Stall alerts**: a pump, or a fan at 30 % duty or more, that has spun since start and then
+  reads 0 rpm for 10 s raises an alert (banner, journal, optional webhook). Channels never seen
+  spinning, such as empty headers, never alert.
 * **Hand-back**: before the first write to an hwmon or NVIDIA channel the original control mode
   is recorded in memory *and* in `state.json` (`hw_original`). `release()` restores it — called
   on normal stop and by `thermalhub --release` from `ExecStopPost`, which systemd runs after
@@ -48,6 +95,30 @@ fail are re-initialised; failed devices are retried every 60 s.
   for the chip family is used, else the fan is left at 100 %.
 * AIO channels that were on a ThermalHub `curve` receive the in-cooler fallback curve (or
   `release_duty` if the device has no curve memory).
+* `--release` after a crash only connects and hands back; it does not re-apply saved settings
+  first, so it finishes well inside `TimeoutStopSec=30`.
+
+```mermaid
+sequenceDiagram
+  participant S as systemd
+  participant T as thermalhub (service)
+  participant R as thermalhub --release
+  participant H as Hardware
+  T->>T: before the first write to a header or NVIDIA fan,<br/>record its mode in state.json (hw_original)
+  T->>H: Fixed and Curve duties
+  alt clean stop (systemctl stop, reboot, upgrade)
+    S->>T: SIGTERM
+    T->>H: restore recorded modes, in-cooler fallback curves
+    T->>T: mark clean_stop
+    S->>R: ExecStopPost
+    R->>H: restore recorded modes again (harmless), skip liquidctl
+  else crash, kill -9, out of memory
+    S--xT: process gone
+    S->>R: ExecStopPost
+    R->>H: connect, restore recorded modes, in-cooler fallback curves
+  end
+  Note over S,R: TimeoutStopSec=30 bounds the whole stop
+```
 
 ## State and configuration
 

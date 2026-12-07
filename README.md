@@ -29,6 +29,7 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
 ## Contents
 
 - [Features](#features)
+- [How it works](#how-it-works)
 - [Supported hardware](#supported-hardware)
 - [Install](#install)
 - [First steps](#first-steps)
@@ -59,6 +60,36 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
   runs a self-check.
 - **Unprivileged service.** Runs as a dedicated system user in a sandboxed systemd unit, with a
   token-protected API.
+
+## How it works
+
+ThermalHub is one service on your PC. Every browser or phone talks to it over HTTP with a token;
+only the service touches hardware.
+
+```mermaid
+flowchart LR
+  subgraph clients["Your devices"]
+    direction TB
+    pc["Desktop browser<br/>or installed app"]
+    phone["Phone<br/>installed web app"]
+  end
+  subgraph svc["ThermalHub service · systemd, unprivileged"]
+    direction TB
+    api["Dashboard + HTTP API<br/>port 8420, token"]
+    ctl["Controller<br/>floors · curves · alerts"]
+    api --> ctl
+  end
+  subgraph hw["Your PC's hardware"]
+    direction TB
+    aio["AIO coolers, fan and RGB hubs<br/>liquidctl · USB"]
+    mb["Motherboard and AMD GPU fans<br/>hwmon · sysfs"]
+    nv["NVIDIA GPU fans<br/>NVML"]
+    rgb["Other RGB devices<br/>OpenRGB SDK"]
+  end
+  pc -- "HTTP + token" --> api
+  phone -- "HTTP + token" --> api
+  ctl --> aio & mb & nv & rgb
+```
 
 ## Supported hardware
 
@@ -148,6 +179,20 @@ HTTPS and a private address without opening router ports. Never port-forward 842
 | Hand-back | On every stop, including crashes and `kill -9` (`ExecStopPost=thermalhub --release`), motherboard/AMD fans return to their recorded BIOS mode, NVIDIA fans to the driver, and AIO channels on a ThermalHub curve get an in-cooler fallback curve |
 | Untouched by default | Motherboard and GPU fans stay on *Auto* until you change them |
 | Coexistence | NZXT devices are hidden from OpenRGB, and conflicting fan daemons are detected |
+
+Whatever stops ThermalHub, every fan ends up under something that still reacts to temperature:
+
+```mermaid
+flowchart TD
+  run["ThermalHub running<br/>fans on Fixed or Curve"] --> how{"How does it stop?"}
+  how -- "systemctl stop, reboot, upgrade" --> rel["The service hands back<br/>before it exits"]
+  how -- "crash, kill -9, out of memory" --> post["systemd runs<br/>thermalhub --release"]
+  rel & post --> back(["Hand-back"])
+  back --> mb & nv & aio
+  mb["Motherboard and AMD fans<br/>back to their BIOS mode"]
+  nv["NVIDIA fans<br/>back to the driver"]
+  aio["AIO pump and fans<br/>in-cooler curve on coolant temperature"]
+```
 
 The design is explained in [docs/architecture.md](docs/architecture.md).
 
