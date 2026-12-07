@@ -6,6 +6,13 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Setup prints the dashboard link, which contains the access token, only to a terminal. Package
+  installs no longer write it to the package manager's log (`/var/log/apt/term.log`,
+  `/var/log/pacman.log`); `sudo thermalhub-setup --link` shows it.
+  After installing 0.1.0 or 0.1.1 from a package, make a new token under **Settings → Access**.
+
 ## [0.1.1] — 2026-12-07
 
 Safety fixes found by testing 0.1.0 on real hardware.

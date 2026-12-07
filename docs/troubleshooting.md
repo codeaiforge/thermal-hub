@@ -14,7 +14,7 @@ journalctl -u thermalhub -b
 * The URL is `http://<pc-ip>:8420/` — not https, unless you use `tailscale serve`.
 
 ### "Token rejected"
-Open the link printed by setup (`…/#token=…`) or enter the token under **Settings → Access**.
+Open the link from `sudo thermalhub-setup --link` (`…/#token=…`) or enter the token under **Settings → Access**.
 After **New token**, other devices need the new one.
 
 ### A cooler shows "Not connected"

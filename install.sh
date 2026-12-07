@@ -13,13 +13,14 @@
 #   --no-openrgb          don't install or configure OpenRGB
 #   --no-firewall         don't add a firewall rule
 #   --yes, -y             answer yes to questions
+#   --link                only print the dashboard links (they contain the access token)
 #   --package             (used by the .deb/.rpm/Arch package scripts) non-interactive; the
 #                         optional parts (OpenRGB, NVIDIA, sensors-detect) are left for a later
 #                         sudo thermalhub-setup
 set -euo pipefail
 [ "$EUID" -eq 0 ] || exec sudo -- "$0" "$@"
 
-NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0
+NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0 LINK=0
 for a in "$@"; do
   case "$a" in
     --nvidia-control) NVIDIA=1 ;;
@@ -29,7 +30,8 @@ for a in "$@"; do
     --no-firewall) FIREWALL=0 ;;
     --yes|-y) YES=1 ;;
     --package) POSTINST=1 ;;
-    -h|--help) sed -n '5,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --link) LINK=1 ;;
+    -h|--help) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -58,6 +60,31 @@ step() { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
 ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
 note() { printf '  · %s\n' "$*"; }
 warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; WARN+=("$*"); }
+
+show_link() {
+  local token ip port url
+  token="$(python3 - "$CONF" "$STATE/settings.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+try:
+    cfg.update({k: v for k, v in json.load(open(sys.argv[2])).items() if k == "token"})
+except Exception:
+    pass
+print(cfg["token"])
+PY
+)"
+  port="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('port', 8420))" "$CONF")"
+  ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  url="http://${ip:-localhost}:$port/#token=$token"
+  echo "  This PC:  http://localhost:$port/#token=$token"
+  echo "  Network:  $url"
+  if command -v qrencode >/dev/null; then qrencode -t ansiutf8 "$url"; fi
+}
+if [ "$LINK" = 1 ]; then
+  [ -f "$CONF" ] || { echo "ThermalHub is not set up yet: sudo thermalhub-setup"; exit 1; }
+  show_link
+  exit 0
+fi
 ask()  { [ "$YES" = 1 ] && return 0; [ "$POSTINST" = 1 ] && return 1; [ -t 0 ] || return 1; read -r -p "  $1 [y/N] " r; [[ "$r" =~ ^[Yy] ]]; }
 persist_module() { touch "$MODS"; grep -qx "$1" "$MODS" || echo "$1" >> "$MODS"; }
 pwm_chips() {  # hwmon chips (except NZXT, which liquidctl drives) that expose fan PWM controls
@@ -381,23 +408,12 @@ step "Check"
 RUNAS=$SVC_USER; [ -f "$DROPIN" ] && RUNAS=root
 timeout 60 sudo -u "$RUNAS" "$APP/bin/thermalhub" --config "$CONF" --diagnose 2>&1 | sed 's/^/  /' || true
 
-TOKEN="$(python3 - "$CONF" "$STATE/settings.json" <<'PY'
-import json, sys
-cfg = json.load(open(sys.argv[1]))
-try:
-    cfg.update({k: v for k, v in json.load(open(sys.argv[2])).items() if k == "token"})
-except Exception:
-    pass
-print(cfg["token"])
-PY
-)"
-IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
-URL="http://${IP:-localhost}:$PORT/#token=$TOKEN"
 echo
 echo "${B}ThermalHub is installed.${N}"
-echo "  This PC:  http://localhost:$PORT/#token=$TOKEN"
-echo "  Network:  $URL"
-[ "$POSTINST" = 0 ] && command -v qrencode >/dev/null && qrencode -t ansiutf8 "$URL"
+# The links carry the access token: print them only to a terminal, never into a package-manager
+# log (apt's term.log, pacman.log) or a file the output is piped to.
+if [ -t 1 ]; then show_link
+else echo "  Dashboard link (contains the access token, so not written to logs): sudo thermalhub-setup --link"; fi
 if [ ${#WARN[@]} -gt 0 ]; then
   printf '\n%sNeeds attention:%s\n' "$Y" "$N"; for w in "${WARN[@]}"; do echo "  - $w"; done
 fi

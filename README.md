@@ -119,13 +119,15 @@ cd thermal-hub
 | Migration | Carries settings over from the pre-release `nzxt-bridge` and removes it |
 
 Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`,
-`--no-firewall`, `--yes`. See `thermalhub-setup --help`.
+`--no-firewall`, `--yes`, `--link`. See `thermalhub-setup --help`.
 </details>
 
 ## First steps
 
 1. Setup ends with your dashboard link (and a QR code for your phone):
-   `http://<your-pc>:8420/#token=…`. The browser stores the token.
+   `http://<your-pc>:8420/#token=…`. The browser stores the token. The link is the password, so
+   it is printed only to a terminal, never into a log; show it again with
+   `sudo thermalhub-setup --link`.
 2. On a phone, use *Add to Home Screen*.
 3. Open **Settings** (gear icon) and check that every item in the **Setup** list is green.
 4. Pick a mode per fan, press **Apply**, and save combinations as **Presets**.
@@ -173,6 +175,7 @@ can never lock you out.
 thermalhub --version
 sudo -u thermalhub thermalhub --diagnose   # what the service can see and write
 sudo thermalhub-setup [options]            # check and repair the installation
+sudo thermalhub-setup --link               # show the dashboard link and QR code again
 systemctl status thermalhub                # service state
 journalctl -u thermalhub -f                # logs
 ```
