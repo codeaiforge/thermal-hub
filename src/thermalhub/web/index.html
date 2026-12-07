@@ -84,7 +84,8 @@ input[type=text],input[type=password],input[type=number],input[type=time]{color-
 .curve .grid line{stroke:#262b33;stroke-width:1}
 .curve circle{cursor:grab;stroke:var(--bg);stroke-width:2}
 .curve circle.sel{stroke:#fff}
-.pts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.pts{display:flex;gap:6px;margin-top:8px;overflow-x:auto;scrollbar-width:none} /* one line in every card, so notes and Apply line up */
+.pts .p{flex:none}
 .pts .p{font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:3px 7px;font-variant-numeric:tabular-nums;cursor:pointer}
 .pts .p.sel{border-color:var(--accent)}
 .colors{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
