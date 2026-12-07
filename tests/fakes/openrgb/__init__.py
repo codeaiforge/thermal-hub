@@ -8,13 +8,13 @@ LOG = []
 
 
 class _Meta:
-    def __init__(self, vendor):
-        self.vendor = vendor
+    def __init__(self, vendor, location, serial):
+        self.vendor, self.location, self.serial = vendor, location, serial
 
 
 class Device:
-    def __init__(self, name, typ, vendor):
-        self.name, self.type, self.metadata, self.active_mode = name, typ, _Meta(vendor), 0
+    def __init__(self, name, typ, vendor, location="", serial=""):
+        self.name, self.type, self.metadata, self.active_mode = name, typ, _Meta(vendor, location, serial), 0
         self.modes = [
             ModeData("Direct", F.HAS_PER_LED_COLOR),
             ModeData("Static", F.HAS_MODE_SPECIFIC_COLOR, 1, 1),
@@ -33,8 +33,10 @@ class Device:
 class OpenRGBClient:
     def __init__(self, host, port, name):
         self.devices = [
-            Device("ASUS ROG STRIX Z490-E", DeviceType.MOTHERBOARD, "ASUS"),
-            Device("Kingston Fury DDR4", DeviceType.DRAM, "Kingston"),
+            Device("ASUS ROG STRIX Z490-E", DeviceType.MOTHERBOARD, "ASUS", "HID: /dev/hidraw3", "A0202105210B"),
+            Device("Kingston Fury DDR4", DeviceType.DRAM, "Kingston", "I2C: /dev/i2c-3, address 0x58"),
+            Device("Genesis Xenon 200", DeviceType.DRAM, "Genesis", "HID: /dev/hidraw5"),
+            Device("Genesis Xenon 200", DeviceType.DRAM, "Genesis", "HID: /dev/hidraw6"),
             Device("NZXT Kraken 2023", DeviceType.MOTHERBOARD, "NZXT"),
         ]
 

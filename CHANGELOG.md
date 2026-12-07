@@ -17,6 +17,9 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Changed
 
+- OpenRGB devices are identified by name plus serial or stable location instead of their position
+  in OpenRGB's list, so lighting settings stay on the right device after hotplug, rescans and
+  reboots; settings and presets saved by 0.1.x are re-keyed on the first connect (#10).
 - Package metadata says *Alpha* instead of *Production/Stable* while ThermalHub is 0.x (#11).
 
 ## [0.1.2] — 2026-12-07

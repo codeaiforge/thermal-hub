@@ -73,9 +73,25 @@ class OrgbBackend:
                 continue
             yield idx, d
 
-    @staticmethod
-    def dev_id(idx, d):
-        return f"{idx}:{d.name}"
+    def _ids(self):
+        """[(stable id, list position, device)] for the visible devices. The id is the name plus the
+        serial, or plus the location unless that is a /dev/hidrawN path (it changes between boots);
+        same-named devices without either get #2, #3. Up to 0.1.2 ids were list positions, which
+        move on hotplug and rescans.
+        ponytail: SDK protocol 6 has numeric controller ids, but openrgb-python 0.3.8 speaks 4."""
+        out, seen = [], {}
+        for idx, d in self._visible():
+            meta = getattr(d, "metadata", None)
+            loc = getattr(meta, "location", "") or ""
+            key = getattr(meta, "serial", "") or ("" if loc.startswith("HID:") else loc)
+            base = f"{d.name}@{key}" if key else d.name
+            seen[base] = seen.get(base, 0) + 1
+            out.append((base if seen[base] == 1 else f"{base}#{seen[base]}", idx, d))
+        return out
+
+    def current_id(self, dev_id):
+        """The stable id a saved id refers to now (0.1.x saved "position:name"), or None if absent."""
+        return next((sid for sid, idx, d in self._ids() if dev_id in (sid, f"{idx}:{d.name}")), None)
 
     def describe(self):
         if not self.enabled:
@@ -85,7 +101,7 @@ class OrgbBackend:
             return out
         F = self.lib.utils.ModeFlags
         try:
-            for idx, d in self._visible():
+            for sid, _idx, d in self._ids():
                 modes = []
                 for m in d.modes:
                     flags = m.flags
@@ -102,7 +118,7 @@ class OrgbBackend:
                 active = d.modes[d.active_mode].name if 0 <= d.active_mode < len(d.modes) else None
                 out["devices"].append(
                     {
-                        "id": self.dev_id(idx, d),
+                        "id": sid,
                         "name": d.name,
                         "type": getattr(d.type, "name", str(d.type)).replace("_", " ").title(),
                         "active": active,
@@ -115,8 +131,8 @@ class OrgbBackend:
         return out
 
     def find(self, dev_id):
-        for idx, d in self._visible():
-            if self.dev_id(idx, d) == dev_id:
+        for sid, idx, d in self._ids():
+            if dev_id in (sid, f"{idx}:{d.name}"):
                 return d
         raise KeyError(f"OpenRGB device '{dev_id}' not found")
 

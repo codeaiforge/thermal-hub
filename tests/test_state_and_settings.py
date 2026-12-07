@@ -90,8 +90,8 @@ def test_openrgb_hides_nzxt_and_applies(make_controller):
     ctl = make_controller()
     ctl.orgb.ensure()
     names = [d["name"] for d in ctl.orgb.describe()["devices"]]
-    assert names == ["ASUS ROG STRIX Z490-E", "Kingston Fury DDR4"]
-    ctl.set_openrgb({"device": "0:ASUS ROG STRIX Z490-E", "mode": "Breathing", "colors": ["#ff0000"], "speed": 50})
+    assert names == ["ASUS ROG STRIX Z490-E", "Kingston Fury DDR4", "Genesis Xenon 200", "Genesis Xenon 200"]
+    ctl.set_openrgb({"device": "ASUS ROG STRIX Z490-E@A0202105210B", "mode": "Breathing", "colors": ["#ff0000"], "speed": 50})
     assert openrgb.LOG[-1] == ("mode", "ASUS ROG STRIX Z490-E", "Breathing", [(255, 0, 0)], 2)
     with pytest.raises(ApiError):
         ctl.set_openrgb({"device": "2:NZXT Kraken 2023", "mode": "Static", "colors": ["#ff0000"]})
@@ -117,3 +117,23 @@ def test_hardware_report_is_paste_ready_and_has_no_token(hwmon, cfg, capsys):
     assert out.startswith("**ThermalHub ") and "| liquidctl |" in out
     assert "```text" in out and "NZXT Kraken 2023" in out
     assert cfg["token"] not in out
+
+
+def test_openrgb_ids_survive_reorder_and_old_ids_are_rekeyed(make_controller):
+    ctl = make_controller()
+    ctl.orgb.ensure()
+    assert [d["id"] for d in ctl.orgb.describe()["devices"]] == [
+        "ASUS ROG STRIX Z490-E@A0202105210B",  # serial
+        "Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58",  # stable location
+        "Genesis Xenon 200",  # /dev/hidrawN changes between boots: name only, numbered when repeated
+        "Genesis Xenon 200#2",
+    ]
+    # 0.1.x saved list positions; they are re-keyed to stable ids on connect, presets included
+    ctl.state["openrgb"] = {"1:Kingston Fury DDR4": {"mode": "Static", "colors": ["#00ff00"], "speed": None}}
+    ctl.state["presets"]["p"] = {"openrgb": {"0:ASUS ROG STRIX Z490-E": {"mode": "Rainbow", "colors": [], "speed": 0}}}
+    ctl._apply_openrgb()
+    assert list(ctl.state["openrgb"]) == ["Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58"]
+    assert list(ctl.state["presets"]["p"]["openrgb"]) == ["ASUS ROG STRIX Z490-E@A0202105210B"]
+    # a hotplug that reorders the list no longer moves settings to another device
+    ctl.orgb.client.devices.reverse()
+    assert ctl.orgb.find("Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58").name == "Kingston Fury DDR4"

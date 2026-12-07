@@ -360,7 +360,20 @@ class Controller:
             self.last_connect = time.monotonic()
             self.rev += 1
 
+    def _rekey_openrgb(self):
+        """Settings saved by 0.1.x are keyed by list position ("0:name"); re-key them by stable id."""
+        changed = False
+        for saved in [self.state["openrgb"]] + [p.get("openrgb", {}) for p in self.state["presets"].values()]:
+            for old in [k for k in saved if k.split(":", 1)[0].isdigit()]:
+                new = self.orgb.current_id(old)
+                if new and new != old:
+                    saved[new] = saved.pop(old)
+                    changed = True
+        if changed:
+            self.save()
+
     def _apply_openrgb(self):
+        self._rekey_openrgb()
         for dev_id, cfg in self.state["openrgb"].items():
             try:
                 self.orgb.apply(dev_id, cfg)
@@ -466,7 +479,7 @@ class Controller:
             except OSError as e:
                 self.orgb.drop(e)
                 raise ApiError(f"OpenRGB connection lost: {e}", 502) from e
-            self.state["openrgb"][dev_id] = cfg
+            self.state["openrgb"][self.orgb.current_id(dev_id) or dev_id] = cfg
             self.save()
             return cfg
 
