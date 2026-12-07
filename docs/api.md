@@ -73,6 +73,7 @@ curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of
 |---|---|---|
 | POST | `/api/presets` | `{"name"}` — save current settings |
 | POST | `/api/presets/apply` | `{"name"}` |
+| POST | `/api/calibrate` | `{"id"}` starts measuring a fan in the background (about a minute): duty → rpm from 100 % down, where it stops and where it restarts. Pumps are refused and AIO fans stay above their floor. Progress is in the channel's `calibrating`, the result in its `calibration` (`table`, `stops_at`, `starts_at`), an error in `calibration_error` |
 | POST | `/api/schedule` | `{"rules": [{"at": "22:00", "preset": "Quiet"}, {"profile": "performance", "preset": "Gaming"}]}` replaces the automatic rules (at most 20). Profiles: `power-saver`, `balanced`, `performance` (power-profiles-daemon). A rule fires when its time is reached or its profile becomes active, never at start-up |
 | DELETE | `/api/presets/<name>` | — |
 

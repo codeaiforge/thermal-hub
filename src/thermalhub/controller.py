@@ -104,6 +104,9 @@ class Controller:
         self.history = History()
         self.clock = None  # last "HH:MM" seen by the scheduler
         self.last_preset = None
+        self.calibrating = {}  # {channel id: progress text} while a calibration runs
+        self.last_calibration_error = None
+        self.sleep = time.sleep  # tests replace it
         self.mqtt = None
         self.power_profile = None
         self.power_checked = float("-inf")
@@ -112,7 +115,16 @@ class Controller:
 
     # ------------------------------------------------------------------ persistence
     def _load_state(self):
-        st = {"channels": {}, "color": {}, "lcd": {}, "openrgb": {}, "presets": {}, "hw_original": {}, "schedule": []}
+        st = {
+            "channels": {},
+            "color": {},
+            "lcd": {},
+            "openrgb": {},
+            "presets": {},
+            "hw_original": {},
+            "schedule": [],
+            "calibration": {},
+        }
         try:
             with open(self.cfg["state_file"]) as f:
                 st.update(json.load(f))
@@ -123,6 +135,7 @@ class Controller:
         for k in ("channels", "color", "lcd", "openrgb", "presets", "hw_original"):
             st.setdefault(k, {})
         st.setdefault("schedule", [])
+        st.setdefault("calibration", {})
         return migrate_v1(st)
 
     def save(self):
@@ -622,6 +635,8 @@ class Controller:
             for ch in self.channels().values():
                 d = ch.describe()
                 d["floor"] = self.floor(ch)
+                d["calibration"] = self.state["calibration"].get(ch.id)
+                d["calibrating"] = self.calibrating.get(ch.id)
                 d["setting"] = (
                     self.state["channels"].get(ch.id)
                     or self._default_for(ch)
@@ -644,10 +659,93 @@ class Controller:
                 "alerts": list(self.alerts.values()),
                 "schedule": self.state["schedule"],
                 "mqtt": self.mqtt.describe() if self.mqtt else {"enabled": False},
+                "calibration_error": self.last_calibration_error,
                 "power_profile": self.power_profile,
                 "reconnecting": self.need_reconnect,
                 "system": self.sysmon.data,
             }
+
+    # ------------------------------------------------------------------ calibration
+    CAL_SETTLE = 3  # seconds per step
+    CAL_MAX_CPU = 85  # abort above this CPU temperature
+
+    def calibrate(self, body):
+        """Start measuring a fan in the background: duty -> rpm from 100 % down, the duty where it
+        stops, and the duty where it starts again. Pumps are never calibrated and AIO fans never go
+        below their floor; case and GPU fans may, briefly, to find where they stop."""
+        with self.lock:
+            ch = self.channels().get(body.get("id"))
+            if not ch:
+                raise ApiError(f"unknown channel '{body.get('id')}'", 404)
+            if ch.kind == "pump":
+                raise ApiError("pumps are not calibrated: they must never stop")
+            if not ch.writable or "fixed" not in ch.modes:
+                raise ApiError(f"{ch.label} cannot be controlled")
+            if ch.read().get("rpm") is None:
+                raise ApiError(f"{ch.label} has no speed sensor")
+            if self.calibrating:
+                raise ApiError("a calibration is already running", 409)
+            self.calibrating[ch.id] = "starting"
+            self.rev += 1
+        threading.Thread(target=self._calibrate, args=(ch,), name="calibrate", daemon=True).start()
+        return {"started": ch.id}
+
+    def _calibrate(self, ch):
+        lo = self.floor(ch) if ch.kind == "fan" else 0  # AIO fans keep their floor
+        top = int(ch.hw_max)
+        table, stop, start, error = [], None, None, None
+
+        def step(duty, what):
+            with self.lock:
+                self.calibrating[ch.id] = f"{what} {duty} %"
+                self._fixed(ch, duty)
+                self.rev += 1  # the dashboard shows the progress
+            self.sleep(self.CAL_SETTLE)
+            cpu = self.src_values.get("cpu")
+            if cpu is not None and cpu > self.CAL_MAX_CPU:
+                raise RuntimeError(f"stopped: CPU reached {cpu:.0f} °C")
+            return ch.read().get("rpm") or 0
+
+        try:
+            for duty in range(top, lo - 1, -10):
+                rpm = step(duty, "measuring")
+                table.append([duty, rpm])
+                if rpm == 0:
+                    stop = duty
+                    break
+            if table and table[0][1] == 0:
+                raise RuntimeError("the fan does not turn at full duty")
+            if stop is not None:
+                for duty in range(stop, top + 1, 5):  # from standstill: where does it start again?
+                    if step(duty, "restarting at") > 0:
+                        start = duty
+                        break
+        except Exception as e:
+            error = str(e)
+            log.warning("%s: calibration %s", ch.id, error)
+        finally:
+            with self.lock:
+                self.calibrating.pop(ch.id, None)
+                cfg = self.state["channels"].get(ch.id) or self._default_for(ch) or {"mode": "auto"}
+                try:
+                    self._apply(ch, self.validate(ch, cfg, strict=False))
+                except Exception as e:
+                    log.error("%s: restore after calibration failed: %s", ch.id, e)
+                if not error:
+                    self.state["calibration"][ch.id] = {
+                        "table": table,
+                        "stops_at": stop,
+                        "starts_at": start,
+                        "at": round(time.time()),
+                    }
+                    self.save()
+                    log.info(
+                        "%s: calibrated: %s",
+                        ch.id,
+                        f"stops at {stop} %, starts at {start} %" if stop is not None else f"still turns at {table[-1][0]} %",
+                    )
+                self.last_calibration_error = {"id": ch.id, "error": error} if error else None
+                self.rev += 1
 
     # ------------------------------------------------------------------ alerts
     def _check_stalls(self, now=None):
@@ -661,8 +759,8 @@ class Controller:
                 continue
             self.readings[ch.id] = r
             rpm, duty = r.get("rpm"), r.get("duty")
-            if rpm is None:
-                continue  # no tachometer
+            if rpm is None or ch.id in self.calibrating:
+                continue  # no tachometer, or deliberately stopped by a calibration
             if rpm > 0:
                 self.spun.add(ch.id)
             if rpm == 0 and ch.id in self.spun and (ch.kind == "pump" or (duty or 0) >= STALL_MIN_DUTY):
@@ -766,7 +864,7 @@ class Controller:
                 self._refresh_sources()
                 for ch in self.channels().values():
                     cfg = self.state["channels"].get(ch.id)
-                    if cfg and cfg.get("mode") == "curve":
+                    if cfg and cfg.get("mode") == "curve" and ch.id not in self.calibrating:
                         try:
                             self._run_curve(ch, cfg)
                         except Exception as e:

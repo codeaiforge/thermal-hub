@@ -8,6 +8,9 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- Fan calibration: **Calibrate** in a fan's editor measures duty → rpm, where it stops and where it
+  restarts, then restores its setting. Pumps are never calibrated, AIO fans stay above their floor,
+  and it stops if the CPU passes 85 °C (#17).
 - Home Assistant over MQTT: discovery of every temperature, fan speed and duty, a problem sensor
   for stopped fans and a select that applies presets; set the broker under **Settings → Home
   Assistant (MQTT)**. New dependency: paho-mqtt 2.2.0 (#14).

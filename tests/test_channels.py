@@ -202,3 +202,60 @@ def test_no_stall_alert_for_empty_header_or_low_duty(make_controller, hwmon):
     ctl._check_stalls(now=0)
     ctl._check_stalls(now=60)
     assert NCT2 not in ctl.alerts
+
+
+def _fake_fan(ch, stop_below=20, start_at=30):
+    """A fan that stops below `stop_below` % and, once stopped, needs `start_at` % to start again."""
+    st = {"duty": 50, "spinning": True}
+
+    def set_fixed(duty, remember=None):
+        st["duty"] = duty
+        st["spinning"] = duty >= (stop_below if st["spinning"] else start_at)
+
+    ch.set_fixed = set_fixed
+    ch.read = lambda: {"rpm": round(st["duty"] * 15) if st["spinning"] else 0, "duty": st["duty"]}
+    return st
+
+
+def _run_calibration(ctl, cid):
+    import threading
+
+    ctl.sleep = lambda s: None
+    before = set(threading.enumerate())
+    ctl.calibrate({"id": cid})
+    for t in set(threading.enumerate()) - before:
+        t.join(5)
+
+
+def test_calibration_finds_stop_and_start(make_controller):
+    ctl = make_controller()
+    ch = ctl.channels()[NCT1]
+    _fake_fan(ch)
+    ctl.state["channels"][NCT1] = {"mode": "fixed", "duty": 60}
+    _run_calibration(ctl, NCT1)
+    cal = ctl.state["calibration"][NCT1]
+    assert cal["table"][0] == [100, 1500] and cal["stops_at"] == 10 and cal["starts_at"] == 30
+    assert ch.read()["duty"] == 60 and not ctl.calibrating  # previous setting restored
+
+
+def test_calibration_keeps_aio_floor_refuses_pumps_and_aborts_when_hot(make_controller):
+    import pytest
+
+    from thermalhub.util import ApiError
+
+    ctl = make_controller()
+    with pytest.raises(ApiError):
+        ctl.calibrate({"id": "lc:nzxt-kraken-2023:pump"})
+    fan = ctl.channels()["lc:nzxt-kraken-2023:fan"]
+    st = _fake_fan(fan, stop_below=5)
+    seen = []
+    orig = fan.set_fixed
+    fan.set_fixed = lambda d, remember=None: (seen.append(d), orig(d))
+    _run_calibration(ctl, "lc:nzxt-kraken-2023:fan")
+    assert min(seen) >= ctl.floor(fan) and ctl.state["calibration"]["lc:nzxt-kraken-2023:fan"]["stops_at"] is None
+    ch = ctl.channels()[NCT2]
+    _fake_fan(ch)
+    ctl.src_values["cpu"] = 90
+    _run_calibration(ctl, NCT2)
+    assert NCT2 not in ctl.state["calibration"] and "CPU" in ctl.last_calibration_error["error"]
+    assert st  # fake fan state kept for the AIO channel

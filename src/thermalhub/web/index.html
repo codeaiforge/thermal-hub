@@ -753,7 +753,21 @@ function channelEditor(ch, rerender) {
     apply("/api/channel", body, `${ch.label}: ${MODE_LABEL[e.mode].toLowerCase()}`, ev.target);
   } }, "Apply");
   box.append(el("div", { class: "actions" }, el("span", { class: "note" }, ch.note ? ch.note : `${MODE_NOTE[e.mode]}${e.mode !== "auto" ? ` Min ${ch.floor}%.` : ""}`), btn));
+  if (ch.kind !== "pump" && ch.writable && ch.rpm != null && !DEMO) box.append(calibration(ch));
   return box;
+}
+
+function calibration(ch) {
+  const cal = ch.calibration, err = S.calibration_error?.id === ch.id ? S.calibration_error.error : null;
+  const text = ch.calibrating ? `Calibrating: ${ch.calibrating}…`
+    : err ? `Calibration ${err}.`
+    : cal ? `Calibrated: ${cal.table[0][1]} rpm at ${cal.table[0][0]} %; ${cal.stops_at != null ? `stops at ${cal.stops_at} %, restarts at ${cal.starts_at ?? "?"} %` : `still turns at ${cal.table.at(-1)[0]} %`}.`
+    : "Calibrate measures where this fan stops and restarts (about a minute; other fans are not affected).";
+  return el("div", { class: "actions" }, el("span", { class: "note" }, text),
+    ch.calibrating ? null : el("button", { class: "btn sm", onclick: async ev => {
+      ev.target.disabled = true;
+      try { await api("/api/calibrate", "POST", { id: ch.id }); toast(`${ch.label}: calibrating`); await poll(true); } catch (e) { toast(e.message, true); ev.target.disabled = false; }
+    } }, cal ? "Recalibrate" : "Calibrate"));
 }
 
 function readout(ch) {
