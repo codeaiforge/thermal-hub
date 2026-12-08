@@ -6,6 +6,12 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Kernel safety net for fans on the out-of-tree nct6687d driver: ThermalHub renews the driver's
+  fan-control lease from its main loop, so if it stops responding without exiting, the driver
+  hands the fans back to the BIOS within 30 s. The Setup list shows it (#25).
+
 ## [0.4.1] — 2026-12-08
 
 Fixes from running 0.4.0 on real hardware: OpenRGB devices that appear late, a crash loop with

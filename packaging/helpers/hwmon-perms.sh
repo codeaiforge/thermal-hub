@@ -4,7 +4,8 @@
 d="$1"
 name=$(cat "$d/name" 2>/dev/null)
 case "$name" in nzxt*) exit 0 ;; esac   # NZXT kernel drivers: liquidctl owns those devices
-for f in "$d"/pwm[0-9] "$d"/pwm[0-9][0-9] "$d"/pwm[0-9]_enable "$d"/pwm[0-9][0-9]_enable; do
+# fan_control_watchdog: the out-of-tree nct6687d driver's lease, renewed by ThermalHub
+for f in "$d"/pwm[0-9] "$d"/pwm[0-9][0-9] "$d"/pwm[0-9]_enable "$d"/pwm[0-9][0-9]_enable "$d"/fan_control_watchdog; do
   [ -e "$f" ] || continue
   chgrp thermalhub "$f" && chmod g+w "$f"
 done

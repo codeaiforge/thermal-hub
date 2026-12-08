@@ -69,6 +69,12 @@ If the build fails nothing is changed. With **Secure Boot** on, the kernel refus
 the DKMS signing key is enrolled once: `sudo mokutil --import /var/lib/shim-signed/mok/MOK.der`,
 reboot, choose *Enroll MOK* and enter the password you chose.
 
+With nct6687d, ThermalHub also uses the driver's **fan-control watchdog**: while it controls a
+header it renews a lease from its main loop (30 s, or four poll intervals if longer). If ThermalHub
+stops responding without exiting, the driver hands those fans back to the BIOS by itself; the
+systemd stop hook only covers a process that exits. When ThermalHub responds again it takes them
+back. The Setup list shows **Kernel safety net** when it is active.
+
 These drivers run inside the kernel and write to the fan controller directly: a bug can freeze the
 PC, and a wrong board match can set wrong fan speeds until the next reboot. Undo at any time with
 `sudo thermalhub-setup --remove-fan-driver`, which removes the module and the blacklist and goes

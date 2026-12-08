@@ -1150,6 +1150,7 @@ class Controller:
                             self._run_curve(ch, cfg)
                         except Exception as e:
                             log.error("%s: curve write failed: %s", ch.id, e)
+                self._feed_watchdog()
                 self._check_stalls()
                 self._record()
                 self._run_schedule()
@@ -1370,6 +1371,16 @@ class Controller:
                     f"{len(case) - len(ro)} motherboard fan header(s) controllable",
                     f"{len(ro)} header(s) have no manual mode on this board." if ro else None,
                 )
+            wd = self.hw.watchdog_chips() if self.hw else []
+            if wd and self.hw.watchdog_error:
+                add("safety", "warn", "The fan driver's safety lease can't be renewed", self.hw.watchdog_error, SETUP)
+            elif wd:
+                add(
+                    "safety",
+                    "ok",
+                    f"Kernel safety net on {', '.join(wd)}",
+                    f"If ThermalHub stops responding, the fan driver hands these fans back to the BIOS within {self._lease()} s.",
+                )
 
         if self.cpu_path:
             add("cpu", "ok", f"CPU temperature: {self.cpu_label}")
@@ -1476,12 +1487,31 @@ class Controller:
         except Exception as e:
             log.error("%s: release failed: %s", ch.id, e)
 
+    def _lease(self):
+        """Seconds the fan driver waits for a renewal: four missed poll passes, at least 30 s."""
+        return min(300, max(30, round(4 * self.cfg["poll_interval"])))
+
+    def _feed_watchdog(self):
+        """Renew the fan driver's lease (see hwmon.py); take back headers it gave to the BIOS."""
+        if not self.hw:
+            return
+        for ch in self.hw.feed(self._lease()):
+            cfg = self.state["channels"].get(ch.id)
+            if cfg and cfg.get("mode") in ("fixed", "curve") and ch.id not in self.calibrating:
+                log.warning("%s: the fan driver's watchdog handed it to the BIOS; taking it back", ch.id)
+                try:
+                    self._apply(ch, cfg)
+                except Exception as e:
+                    log.error("%s: %s", ch.id, e)
+
     def release(self, clean=False):
         """Leave every channel safe without this process. Used on stop and by --release."""
         with self.lock:
             self.state["clean_stop"] = clean
             for ch in self.channels().values():
                 self._release_channel(ch)
+            if self.hw:
+                self.hw.disarm()  # only now: if handing a header back failed, the lease still does it
             for dev in self.lc.devices.values():
                 if dev.lcd and self.state["lcd"].get(dev.key, {}).get("screen") == "sensors":
                     try:  # numbers that stop updating would mislead: the cooler's own screen instead

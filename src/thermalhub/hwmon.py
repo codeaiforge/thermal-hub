@@ -8,6 +8,9 @@ Safety rules
     file), so it can be restored on stop — even after a crash, via `bridge.py --release`.
   * If the saved value was already manual (1), a known automatic mode for the chip is used; if none
     is known the header is left at 100 %.
+  * Chips with a fan-control watchdog (the out-of-tree nct6687d driver) get a lease, renewed from
+    the main loop while we control a header: if the loop hangs, the driver hands the fans back to
+    the BIOS by itself. The systemd stop hook only covers a process that exits.
 """
 
 import glob
@@ -88,9 +91,49 @@ class HwmonChannel(Channel):
 
 
 class HwmonBackend:
+    WATCHDOG = "fan_control_watchdog"
+
     def __init__(self):
         self.channels_ = []
+        self.watchdog_error = None
         self.scan()
+
+    def _chips(self):
+        """{hwmon dir: [its channels]} for chips with a fan-control watchdog."""
+        out = {}
+        for c in self.channels_:
+            d = os.path.dirname(c.pwm)
+            if os.path.exists(os.path.join(d, self.WATCHDOG)):
+                out.setdefault(d, []).append(c)
+        return out
+
+    def feed(self, seconds):
+        """Renew the lease on chips where we control a header and end it where we control none.
+        Called once per main-loop pass, so a stuck loop lets it run out. Returns the headers found
+        back in automatic mode while we should control them (the lease ran out during a pause)."""
+        lapsed = []
+        for d, chans in self._chips().items():
+            taken = [c for c in chans if c.original is not None]
+            try:
+                write_text(os.path.join(d, self.WATCHDOG), seconds if taken else 0)
+                self.watchdog_error = None
+            except OSError as e:
+                if self.watchdog_error is None:
+                    log.warning("%s: cannot renew the fan-control watchdog: %s", d, e)
+                self.watchdog_error = str(e)
+            lapsed += [c for c in taken if c.mode_now() != 1]
+        return lapsed
+
+    def disarm(self):
+        """End every lease; call after the headers were handed back."""
+        for d in self._chips():
+            try:
+                write_text(os.path.join(d, self.WATCHDOG), 0)
+            except OSError as e:
+                log.warning("%s: could not end the fan-control watchdog: %s", d, e)
+
+    def watchdog_chips(self):
+        return sorted({c.chip for cs in self._chips().values() for c in cs})
 
     def scan(self):
         out = []

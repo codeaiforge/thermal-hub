@@ -204,6 +204,34 @@ def test_no_stall_alert_for_empty_header_or_low_duty(make_controller, hwmon):
     assert NCT2 not in ctl.alerts
 
 
+def test_fan_driver_watchdog_lease(hwmon, make_controller):
+    """The nct6687d driver's lease: renewed while we control a header, ended when we don't, and a
+    header the driver took back (the loop was stuck) is taken back again."""
+    wd = f"{hwmon['nct']}/fan_control_watchdog"
+    with open(wd, "w") as f:
+        f.write("0")
+    ctl = make_controller()
+    ctl._feed_watchdog()
+    assert read(wd) == "0"  # nothing controlled yet: no lease
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    ctl._feed_watchdog()
+    assert read(wd) == "30"
+    assert next(c for c in ctl.setup_checks() if c["id"] == "safety")["status"] == "ok"
+
+    with open(f"{hwmon['nct']}/pwm1_enable", "w") as f:
+        f.write("5")  # the lease ran out while the loop was stuck: the driver gave it to the BIOS
+    ctl._feed_watchdog()
+    assert read(f"{hwmon['nct']}/pwm1_enable") == "1" and read(f"{hwmon['nct']}/pwm1") == "102"
+
+    ctl.set_channel({"id": NCT1, "mode": "auto"})
+    ctl._feed_watchdog()
+    assert read(wd) == "0"
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    ctl._feed_watchdog()
+    ctl.release(clean=True)
+    assert read(wd) == "0" and read(f"{hwmon['nct']}/pwm1_enable") == "5"
+
+
 def _fake_fan(ch, stop_below=20, start_at=30):
     """A fan that stops below `stop_below` % and, once stopped, needs `start_at` % to start again."""
     st = {"duty": 50, "spinning": True}
