@@ -98,6 +98,8 @@ class Controller:
         self.curve_t = {}  # per-channel smoothed temperature (curve "response")
         self.curve_ref = {}  # per-channel temperature of the last duty change (curve "hysteresis")
         self.curve_missing = set()
+        self.control = {}  # {channel id: {"by", "since"}}: who last set the channel, for "why this speed"
+        self.curve_why = {}  # {channel id: how the last curve pass got its duty}
         self.spun = set()  # channels seen spinning: empty headers (always 0 rpm) never alert
         self.stall_since = {}
         self.alerts = {}
@@ -272,9 +274,10 @@ class Controller:
         else:
             ch.set_fixed(duty)
 
-    def _apply(self, ch, cfg):
+    def _apply(self, ch, cfg, by="restored from saved settings"):
         mode = cfg.get("mode")
-        for d in (self.sw_last, self.curve_t, self.curve_ref):
+        self.control[ch.id] = {"by": by, "since": round(time.time())}
+        for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why):
             d.pop(ch.id, None)
         if mode == "fixed":
             self._fixed(ch, cfg["duty"])
@@ -308,6 +311,7 @@ class Controller:
 
     def _run_curve(self, ch, cfg, force=False):
         v = self.source_value(cfg["source"])
+        why = {"source": cfg["source"], "temp": None if v is None else round(v, 1)}
         if v is None:
             duty = 100
             self.curve_t.pop(ch.id, None)
@@ -317,12 +321,62 @@ class Controller:
                 self.curve_missing.add(ch.id)
         else:
             self.curve_missing.discard(ch.id)
-            duty = interpolate(cfg["points"], self._curve_temp(ch, cfg, v))
+            used = self._curve_temp(ch, cfg, v)
+            eased = self.curve_t.get(ch.id, v) if cfg.get("response") else v
+            duty = interpolate(cfg["points"], used)
+            why.update(eased=round(eased, 1), used=round(used, 1), curve=round(duty))
         duty = int(round(min(int(ch.hw_max), max(self.floor(ch), duty))))
         last = self.sw_last.get(ch.id)
         if force or last is None or abs(duty - last) >= 2 or (duty == 100 and last != 100):
             self._fixed(ch, duty)
             self.sw_last[ch.id] = duty
+        self.curve_why[ch.id] = {**why, "target": duty, "duty": self.sw_last[ch.id]}
+
+    def _src_label(self, src):
+        if src.startswith(COMBINED):
+            names = [self._src_label(s) for s in src[4:].split("|")]
+            return ("hottest of " if src.startswith("max:") else "average of ") + ", ".join(names)
+        return next((s["label"] for s in self.sources() if s["id"] == src), src)
+
+    def why(self, ch, cfg):
+        """Who controls the channel and, on a curve, how it got its duty: for the dashboard and /api/state."""
+        mode = (cfg or {}).get("mode")
+        out = {"mode": mode, **self.control.get(ch.id, {})}
+        if ch.id in self.calibrating:
+            text = "Calibrating: ThermalHub is stepping the fan through its speeds"
+        elif mode == "auto" or mode is None:
+            who = "the GPU driver" if ch.kind == "gpu" else "the BIOS" if ch.backend == "hwmon" else "the device"
+            text = f"{who[0].upper()}{who[1:]} controls it"
+        elif mode == "hardware":
+            text = "The cooler runs its own curve on liquid temperature, even without ThermalHub"
+        elif mode == "fixed":
+            text = f"ThermalHub holds it at {cfg['duty']} %"
+        else:
+            w = self.curve_why.get(ch.id)
+            if not w:
+                text = "ThermalHub runs a curve"
+            else:
+                out.update(w)
+                name = self._src_label(w["source"])
+                if w["temp"] is None:
+                    text = f"{name} has no reading, so it runs at 100 %"
+                else:
+                    parts = [f"{name} is {w['temp']:.1f} °C"]
+                    if w["eased"] != w["temp"]:
+                        parts.append(f"eased to {w['eased']:.1f} °C by the {cfg['response']:g} s response time")
+                    if w["used"] != w["eased"]:
+                        parts.append(f"hysteresis holds {w['used']:.1f} °C until it moves {cfg['hysteresis']:g} °C")
+                    text = ", ".join(parts) + f" → {w['curve']} % on the curve"
+                    if w["target"] > w["curve"]:
+                        text += f", raised to the {w['target']} % minimum"
+                    elif w["target"] < w["curve"]:
+                        text += f", capped at {w['target']} %"
+                    if w["duty"] != w["target"]:
+                        text += f"; kept at {w['duty']} % (changes under 2 % are skipped)"
+        if out.get("by"):
+            text += f" · {out['by']}, {time.strftime('%H:%M', time.localtime(out['since']))}"
+        out["text"] = text
+        return out
 
     def _default_for(self, ch):
         if ch.backend == "liquidctl" and "hardware" in ch.modes:
@@ -424,7 +478,7 @@ class Controller:
             if not ch:
                 raise ApiError(f"unknown channel '{body.get('id')}'", 404)
             cfg = self.validate(ch, body)
-            self._apply(ch, cfg)
+            self._apply(ch, cfg, "set by hand")
             self.state["channels"][ch.id] = cfg
             self.save()
             return cfg
@@ -795,8 +849,9 @@ class Controller:
             self.save()
         return {"saved": name}
 
-    def apply_preset(self, body):
+    def apply_preset(self, body, by=None):
         name = body.get("name")
+        by = by or f"preset “{name}”"
         with self.lock:
             p = self.state["presets"].get(name)
             if not p:
@@ -812,7 +867,7 @@ class Controller:
                     cfg = self._default_for(ch)
                 if cfg:
                     try:
-                        self._apply(ch, self.validate(ch, cfg, strict=False))
+                        self._apply(ch, self.validate(ch, cfg, strict=False), by)
                     except Exception as e:
                         errors.append(f"{ch.label}: {e}")
             self.light_sent.clear()  # the loop re-sends temperature colours
@@ -877,18 +932,18 @@ class Controller:
         clock = time.strftime("%H:%M", now)
         if clock != self.clock:
             if self.clock is not None:
-                due += [r["preset"] for r in self.state["schedule"] if r.get("at") == clock]
+                due += [(r["preset"], f"at {clock}") for r in self.state["schedule"] if r.get("at") == clock]
             self.clock = clock
         if any("profile" in r for r in self.state["schedule"]) and time.monotonic() - self.power_checked >= 10:
             self.power_checked = time.monotonic()
             prof = self._read_power_profile()
             if prof and prof != self.power_profile:
                 if self.power_profile is not None:
-                    due += [r["preset"] for r in self.state["schedule"] if r.get("profile") == prof]
+                    due += [(r["preset"], f"on {prof}") for r in self.state["schedule"] if r.get("profile") == prof]
                 self.power_profile = prof
-        for name in dict.fromkeys(due):
+        for name, when in dict.fromkeys(due):
             try:
-                errors = self.apply_preset({"name": name})["errors"]
+                errors = self.apply_preset({"name": name}, f"preset “{name}”, scheduled {when}")["errors"]
                 log.info("schedule: applied preset '%s'%s", name, f" with errors: {errors}" if errors else "")
             except ApiError as e:
                 log.warning("schedule: %s", e)
@@ -914,6 +969,7 @@ class Controller:
                     or self._default_for(ch)
                     or ({"mode": "auto"} if "auto" in ch.modes else None)
                 )
+                d["why"] = self.why(ch, d["setting"])
                 chans.append(d)
             return {
                 "ok": True,
@@ -1009,7 +1065,7 @@ class Controller:
                 self.calibrating.pop(ch.id, None)
                 cfg = self.state["channels"].get(ch.id) or self._default_for(ch) or {"mode": "auto"}
                 try:
-                    self._apply(ch, self.validate(ch, cfg, strict=False))
+                    self._apply(ch, self.validate(ch, cfg, strict=False), "restored after calibration")
                 except Exception as e:
                     log.error("%s: restore after calibration failed: %s", ch.id, e)
                 if not error:
@@ -1500,7 +1556,7 @@ class Controller:
             if cfg and cfg.get("mode") in ("fixed", "curve") and ch.id not in self.calibrating:
                 log.warning("%s: the fan driver's watchdog handed it to the BIOS; taking it back", ch.id)
                 try:
-                    self._apply(ch, cfg)
+                    self._apply(ch, cfg, "taken back from the BIOS after the driver's watchdog")
                 except Exception as e:
                     log.error("%s: %s", ch.id, e)
 

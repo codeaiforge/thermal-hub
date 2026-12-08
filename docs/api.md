@@ -39,6 +39,13 @@ devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `se
 `presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active stall alerts: id, kind, message, since) and `rev`
 (increments whenever settings or alerts change).
 
+Each channel's `why` says why it runs at its speed: `text` (the sentence the dashboard shows),
+`mode`, `by` and `since` (what last set it: `set by hand`, a preset, a scheduled preset, a restore,
+and the Unix time). On a curve it also has `source`, `temp` (the smoothed reading), `eased` (after
+the response time), `used` (after hysteresis), `curve` (the duty the curve gives), `target`
+(after the floor and maximum) and `duty` (what was sent: changes under 2 % are skipped).
+`temp` is null when the sensor has no reading and the channel runs at 100 %.
+
 ## Fans and pumps
 
 `POST /api/channel`

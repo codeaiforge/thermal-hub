@@ -11,6 +11,10 @@ All notable changes to ThermalHub are documented here. The format follows
 - Kernel safety net for fans on the out-of-tree nct6687d driver: ThermalHub renews the driver's
   fan-control lease from its main loop, so if it stops responding without exiting, the driver
   hands the fans back to the BIOS within 30 s. The Setup list shows it (#25).
+- Each fan says why it runs at its speed: on a curve, the sensor reading, the duty on the curve
+  and what changed it (response time, hysteresis, floor, a missing sensor); otherwise who is in
+  control (ThermalHub, the BIOS, the GPU driver or the cooler). It also names what last set it
+  (by hand, a preset or a scheduled preset) and when. The same is in `/api/state` as `why` (#23).
 
 ## [0.4.1] — 2026-12-08
 

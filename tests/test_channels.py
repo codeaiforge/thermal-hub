@@ -317,3 +317,21 @@ def test_calibration_keeps_aio_floor_refuses_pumps_and_aborts_when_hot(make_cont
         t.join(5)
     assert NCT2 not in ctl.state["calibration"] and "CPU" in ctl.last_calibration_error["error"]
     assert st  # fake fan state kept for the AIO channel
+
+
+def test_why_explains_each_speed(make_controller):
+    ctl = make_controller()
+    why = lambda cid: next(c["why"] for c in ctl.snapshot()["channels"] if c["id"] == cid)  # noqa: E731
+    assert why(NCT1)["text"].startswith("The BIOS controls it")
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    assert why(NCT1)["text"].startswith("ThermalHub holds it at 40 % · set by hand")
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [60, 50], [80, 100]]})
+    w = why(NCT2)
+    assert (w["temp"], w["curve"], w["duty"]) == (52.0, 42, 42)  # see test_curve_follows_source
+    assert "is 52.0 °C → 42 % on the curve" in w["text"]
+    ctl.save_preset({"name": "Quiet"})
+    ctl.apply_preset({"name": "Quiet"}, "preset “Quiet”, scheduled at 22:00")
+    assert "scheduled at 22:00" in why(NCT2)["text"]
+    ctl.state["channels"][NCT2]["source"] = "hwt:gone:temp9"
+    ctl._run_curve(ctl.channels()[NCT2], ctl.state["channels"][NCT2])
+    assert "has no reading, so it runs at 100 %" in why(NCT2)["text"]
