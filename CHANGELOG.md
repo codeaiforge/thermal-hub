@@ -6,6 +6,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Calibration reads each step until the fan's speed settles (3–8 s) and keeps the median of the
+  last three readings, so one jittery tachometer reading no longer makes the table go backwards.
+
 ## [0.4.0] — 2026-12-08
 
 Closes the P2 milestone: the Kraken LCD, unified lighting and help with motherboard fan drivers.

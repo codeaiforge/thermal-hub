@@ -780,7 +780,7 @@ function calibration(ch) {
   const text = ch.calibrating ? `Calibrating: ${ch.calibrating}…`
     : err ? `Calibration ${err}.`
     : cal ? `Calibrated: ${cal.table[0][1]} rpm at ${cal.table[0][0]} %; ${cal.stops_at != null ? `stops at ${cal.stops_at} %, restarts at ${cal.starts_at ?? "?"} %` : `still turns at ${cal.table.at(-1)[0]} %`}.`
-    : "Calibrate measures where this fan stops and restarts (about a minute; other fans are not affected).";
+    : "Calibrate measures where this fan stops and restarts (a minute or two; other fans are not affected).";
   return el("div", { class: "actions" }, el("span", { class: "note" }, text),
     ch.calibrating ? null : el("button", { class: "btn sm", onclick: async ev => {
       ev.target.disabled = true;

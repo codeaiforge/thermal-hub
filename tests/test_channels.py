@@ -217,6 +217,27 @@ def _fake_fan(ch, stop_below=20, start_at=30):
     return st
 
 
+def test_calibration_waits_for_the_speed_to_settle_and_ignores_jitter(make_controller):
+    ctl = make_controller()
+    ch = ctl.channels()[NCT1]
+    st = _fake_fan(ch)
+    set_fixed, n = ch.set_fixed, {"reads": 0}
+
+    def settle(duty, remember=None):  # each new duty: readings swing 10 % before they settle
+        set_fixed(duty, remember)
+        n["reads"] = 0
+
+    def read():
+        noise = [0.10, -0.10, 0.0, 0.01][min(n["reads"], 3)]
+        n["reads"] += 1
+        return {"rpm": round(st["duty"] * 15 * (1 + noise)) if st["spinning"] else 0, "duty": st["duty"]}
+
+    ch.set_fixed, ch.read = settle, read
+    _run_calibration(ctl, NCT1)
+    table = ctl.state["calibration"][NCT1]["table"]
+    assert [r for _d, r in table] == [d * 15 for d, _r in table[:-1]] + [0]  # true speeds, then the stop
+
+
 def _run_calibration(ctl, cid):
     import threading
 

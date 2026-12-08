@@ -939,7 +939,7 @@ class Controller:
             }
 
     # ------------------------------------------------------------------ calibration
-    CAL_SETTLE = 3  # seconds per step
+    CAL_SETTLE = 8  # at most this many 1 s readings per step; a step ends when the speed settles
     CAL_MAX_CPU = 85  # abort above this CPU temperature
 
     def calibrate(self, body):
@@ -976,11 +976,16 @@ class Controller:
                 self.calibrating[ch.id] = f"{what} {duty} %"
                 self._fixed(ch, duty)
                 self.rev += 1  # the dashboard shows the progress
-            self.sleep(self.CAL_SETTLE)
-            cpu = self.src_values.get("cpu")
-            if cpu is not None and cpu > self.CAL_MAX_CPU:
-                raise RuntimeError(f"stopped: CPU reached {cpu:.0f} °C")
-            return ch.read().get("rpm") or 0
+            reads = []
+            for _ in range(self.CAL_SETTLE):  # until two readings in a row agree within 5 %
+                self.sleep(1)
+                cpu = self.src_values.get("cpu")
+                if cpu is not None and cpu > self.CAL_MAX_CPU:
+                    raise RuntimeError(f"stopped: CPU reached {cpu:.0f} °C")
+                reads.append(ch.read().get("rpm") or 0)
+                if len(reads) >= 3 and abs(reads[-1] - reads[-2]) <= 0.05 * max(reads[-1], reads[-2]):
+                    break
+            return sorted(reads[-3:])[1]  # median: one jittery tachometer reading doesn't count
 
         try:
             for duty in range(top, lo - 1, -10):
