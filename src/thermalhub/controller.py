@@ -42,6 +42,9 @@ log = logging.getLogger("thermalhub")
 
 SPEEDS = ["slowest", "slower", "normal", "faster", "fastest"]
 STATE_KEYS = ("channels", "color", "lcd", "openrgb")
+# Alert lighting: lights that show a problem across the room. Off until turned on.
+SIGNAL = {"enabled": False, "color": "#ff2d2d", "flash": True, "stall": True, "lost": True, "temp": None, "devices": []}
+SIGNAL_TEST = 10  # seconds the Test button shows the signal
 COMBINED = ("max:", "avg:")  # combined curve sources: max:a|b, avg:a|b
 STALL_SECONDS = 10  # 0 rpm for this long counts as a stall
 STALL_MIN_DUTY = 30  # fans may stop on purpose below this (zero-rpm modes); pumps never may
@@ -112,7 +115,12 @@ class Controller:
         self.lcd_frames = {}  # device key -> frames sent, so the dashboard knows to refresh its preview
         self.lcd_shown = {}  # device key -> (page, values) last drawn, to send only on a change
         self.lcd_sent_at = {}  # device key -> monotonic time of the last sensor frame
-        self.light_sent = {}  # temperature-colour target -> last colour sent
+        self.light_sent = {}  # temperature-colour or alert target -> last colour sent
+        self.signal = None  # why the lights show the alert now, or None
+        self.sig_hot = False  # the temperature alert, with 3 °C to clear
+        self.sig_test = 0.0  # monotonic time the Test signal ends
+        self.blink = False
+        self.lc_seen = set()  # liquidctl devices connected since start: one missing is "lost"
         self.sleep = time.sleep  # tests replace it
         self.mqtt = None
         self.power_profile = None
@@ -143,6 +151,7 @@ class Controller:
             st.setdefault(k, {})
         st.setdefault("schedule", [])
         st.setdefault("calibration", {})
+        st["signal"] = {**SIGNAL, **st.get("signal", {})}
         return migrate_v1(st)
 
     def save(self):
@@ -430,6 +439,7 @@ class Controller:
     def connect_lc(self):
         with self.lock:
             self.lc.connect(self.find_devices)
+            self.lc_seen |= set(self.lc.devices)
             for dev in self.lc.devices.values():
                 self._apply_saved(dev.channels)
                 self.light_sent.clear()  # the loop re-sends temperature colours
@@ -546,11 +556,83 @@ class Controller:
             raise ApiError("range must be low < high, within 0-120 °C")
         return {"mode": "temperature", "source": src, "colors": colors, "range": [lo, hi]}
 
-    def _run_lighting(self):
-        """Temperature colours: send each target the colour for its sensor's reading when it changes."""
+    def _signal_reason(self):
+        """Why the lights should show the alert now, or None."""
+        sig = self.state["signal"]
+        t = sig.get("temp")
+        v = self.src_values.get(t["source"]) if t else None
+        if v is not None:
+            self.sig_hot = v >= t["above"] or (self.sig_hot and v > t["above"] - 3)
+        if time.monotonic() < self.sig_test:
+            return "Test"
+        if not sig["enabled"]:
+            return None
+        if sig["stall"] and self.alerts:
+            return next(iter(self.alerts.values()))["message"]
+        lost = [f["name"] for f in self.lc.failed] + sorted(self.lc_seen - set(self.lc.devices))
+        if sig["lost"] and lost:
+            return f"Device lost: {', '.join(lost)}"
+        if t and self.sig_hot:
+            return f"{self._src_label(t['source'])} is over {t['above']} °C"
+        return None
+
+    def _signal_targets(self):
+        """(key, send) for each light the alert may use: the lighting ThermalHub sets, as
+        chosen in the alert settings (none chosen: all). Hidden and paused OpenRGB devices are left out."""
+        chosen = set(self.state["signal"]["devices"])
+        for dev in self.lc.devices.values():
+            if "fixed" in dev.color_modes and (not chosen or f"lc:{dev.key}" in chosen):
+                for ch in self.state["color"].get(dev.key, {}):
+                    if ch in dev.color_channels:
+                        yield (
+                            f"lc:{dev.key}:{ch}",
+                            lambda h, d=dev, c=ch: self.lc.set_color(d, c, {"mode": "fixed", "colors": [h]}),
+                        )
+        if self.orgb.connected and not self.orgb.paused:
+            for dev_id in self.state["openrgb"]:
+                if not chosen or f"orgb:{dev_id}" in chosen:
+                    yield (
+                        f"orgb:{dev_id}",
+                        lambda h, d=dev_id: self.orgb.apply(d, {"mode": self.orgb.solid_mode(d), "colors": [h]}),
+                    )
+
+    def _restore_lighting(self):
+        """Every saved lighting setting again (temperature colours: the loop re-sends them)."""
+        errors = []
+        self.light_sent.clear()
         for dev in self.lc.devices.values():
             for ch, cfg in self.state["color"].get(dev.key, {}).items():
-                if cfg.get("mode") == "temperature" and ch in dev.color_channels:
+                if cfg.get("mode") == "temperature" or ch not in dev.color_channels:
+                    continue
+                try:
+                    self.lc.set_color(dev, ch, cfg)
+                except Exception as e:
+                    errors.append(f"{dev.name} {ch}: {e}")
+        if self.orgb.connected and not self.orgb.paused:
+            self._apply_openrgb()
+        return errors
+
+    def _run_lighting(self):
+        """The alert signal while there is a problem, else temperature colours: send each target its
+        colour when it changes."""
+        reason = self._signal_reason()
+        if reason != self.signal:
+            log.info("alert lighting: %s", reason or "cleared")
+            if self.signal and not reason:
+                self._restore_lighting()
+            self.signal = reason
+            self.rev += 1
+        busy = set()
+        if reason:
+            self.blink = not self.blink
+            sig = self.state["signal"]
+            h = sig["color"] if self.blink or not sig["flash"] else "#000000"
+            for key, send in list(self._signal_targets()):
+                busy.add(key)
+                self._send(key, h, send)
+        for dev in self.lc.devices.values():
+            for ch, cfg in self.state["color"].get(dev.key, {}).items():
+                if cfg.get("mode") == "temperature" and ch in dev.color_channels and f"lc:{dev.key}:{ch}" not in busy:
                     self._send_temp(
                         f"lc:{dev.key}:{ch}",
                         cfg,
@@ -558,7 +640,7 @@ class Controller:
                     )
         if self.orgb.connected and not self.orgb.paused:
             for dev_id, cfg in self.state["openrgb"].items():
-                if cfg.get("mode") == "temperature":
+                if cfg.get("mode") == "temperature" and f"orgb:{dev_id}" not in busy:
                     self._send_temp(
                         f"orgb:{dev_id}",
                         cfg,
@@ -569,7 +651,9 @@ class Controller:
         t = self.src_values.get(cfg["source"])
         if t is None:
             return  # keep the last colour until the sensor is back
-        h = temp_hex(cfg, round(t))  # whole degrees: no resend for sensor noise
+        self._send(key, temp_hex(cfg, round(t)), send)  # whole degrees: no resend for sensor noise
+
+    def _send(self, key, h, send):
         if self.light_sent.get(key) == h:
             return
         try:
@@ -581,9 +665,51 @@ class Controller:
             if key.startswith("orgb:"):
                 self.orgb.drop(e)
             else:
-                log.warning("%s: temperature colour: %s", key, e)
+                log.warning("%s: colour: %s", key, e)
         except Exception as e:
-            log.warning("%s: temperature colour: %s", key, e)
+            log.warning("%s: colour: %s", key, e)
+
+    def set_signal(self, body):
+        """Alert lighting: {"enabled", "color", "flash", "stall", "lost", "temp": {"source", "above"} | null,
+        "devices": [target ids, none = all]}, any subset; {"test": true} shows it for SIGNAL_TEST s."""
+        with self.lock:
+            if body.get("test"):
+                self.sig_test = time.monotonic() + SIGNAL_TEST
+                self._run_lighting()
+                return {"test": SIGNAL_TEST}
+            sig = dict(self.state["signal"])
+            for k in ("enabled", "flash", "stall", "lost"):
+                if k in body:
+                    sig[k] = bool(body[k])
+            if "color" in body:
+                if not _hex_ok(body["color"]):
+                    raise ApiError("color must be #rrggbb")
+                sig["color"] = body["color"]
+            if "temp" in body:
+                t = body["temp"]
+                if t is not None:
+                    if t.get("source") not in {s["id"] for s in self.sources()}:
+                        raise ApiError(f"unknown sensor '{t.get('source')}'")
+                    try:
+                        above = int(t.get("above"))
+                    except (TypeError, ValueError):
+                        raise ApiError("above must be °C") from None
+                    if not 30 <= above <= 110:
+                        raise ApiError("above must be 30-110 °C")
+                    t = {"source": t["source"], "above": above}
+                sig["temp"] = t
+            if "devices" in body:
+                devs = body["devices"]
+                if not isinstance(devs, list) or not all(isinstance(d, str) for d in devs):
+                    raise ApiError("devices must be a list of ids")
+                sig["devices"] = devs
+            if self.signal:  # start again from normal lighting with the new settings
+                self._restore_lighting()
+                self.signal = None
+            self.state["signal"] = sig
+            self.save()
+            self._run_lighting()
+            return sig
 
     def sync_lighting(self, body):
         """One setting on every NZXT and OpenRGB lighting device:
@@ -870,19 +996,10 @@ class Controller:
                         self._apply(ch, self.validate(ch, cfg, strict=False), by)
                     except Exception as e:
                         errors.append(f"{ch.label}: {e}")
-            self.light_sent.clear()  # the loop re-sends temperature colours
+            errors += self._restore_lighting()
             for dev in self.lc.devices.values():
-                for ch, cfg in self.state["color"].get(dev.key, {}).items():
-                    if cfg.get("mode") == "temperature":
-                        continue
-                    try:
-                        self.lc.set_color(dev, ch, cfg)
-                    except Exception as e:
-                        errors.append(f"{dev.name} {ch}: {e}")
                 if dev.lcd:
                     errors += [f"{dev.name} screen: {e}" for e in self._restore_lcd(dev)]
-            if self.orgb.connected:
-                self._apply_openrgb()
             self.last_preset = name
             self.save()
         return {"applied": name, "errors": errors}
@@ -983,7 +1100,24 @@ class Controller:
                 "failed": self.lc.failed,
                 "nvidia": None if not self.nv or self.nv.ok else self.nv.reason,
                 "openrgb": self.orgb.describe(),
-                "settings": {k: self.state[k] for k in ("color", "lcd", "openrgb")},
+                "settings": {k: self.state[k] for k in ("color", "lcd", "openrgb", "signal")},
+                "signal": {
+                    "active": self.signal,
+                    "targets": [
+                        {"id": f"lc:{d.key}", "name": d.name}
+                        for d in self.lc.devices.values()
+                        if "fixed" in d.color_modes and self.state["color"].get(d.key)
+                    ]
+                    + (
+                        [
+                            {"id": f"orgb:{i}", "name": i.split("@")[0]}
+                            for i in self.state["openrgb"]
+                            if self.orgb.current_id(i) == i
+                        ]
+                        if self.orgb.connected
+                        else []
+                    ),
+                },
                 "presets": sorted(self.state["presets"]),
                 "alerts": list(self.alerts.values()),
                 "schedule": self.state["schedule"],

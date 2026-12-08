@@ -455,3 +455,52 @@ def test_setup_points_a_read_only_nct6687_at_the_out_of_tree_driver(hwmon, make_
         os.remove(p)
     mobo = next(c for c in make_controller().setup_checks() if c["id"] == "mobo")
     assert mobo["fix"] == "sudo thermalhub-setup --fan-driver=nct6687d"
+
+
+def test_alert_lighting_shows_a_problem_and_restores(make_controller, monkeypatch):
+    import liquidctl
+    import openrgb
+
+    ctl = make_controller()
+    ctl.orgb.ensure()
+    rgb = next(d for d in ctl.lc.devices.values() if "sync" in d.color_channels)
+    ctl.set_color({"device": rgb.key, "channel": "sync", "mode": "fixed", "colors": ["#00ff00"]})
+    ctl.set_openrgb({"device": "Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58", "mode": "Static", "colors": ["#00ff00"]})
+    ctl.alerts["x"] = {"message": "Fan stopped: test"}
+    liquidctl.CALLS.clear()
+    ctl._run_lighting()
+    assert ctl.signal is None and liquidctl.CALLS == []  # off by default
+
+    ctl.set_signal({"enabled": True, "flash": False})
+    assert ctl.signal == "Fan stopped: test"
+    assert liquidctl.CALLS[-1][:4] == ("color", "sync", "fixed", [[255, 45, 45]])
+    assert openrgb.LOG[-1][-1] == (255, 45, 45)  # Kingston too
+    n = len(liquidctl.CALLS)
+    ctl._run_lighting()
+    assert len(liquidctl.CALLS) == n  # steady colour: not re-sent
+
+    ctl.set_signal({"flash": True})
+    ctl._run_lighting()
+    ctl._run_lighting()
+    assert {c[3][0][0] for c in liquidctl.CALLS[n:]} == {255, 0}  # on, off
+
+    del ctl.alerts["x"]
+    ctl._run_lighting()
+    assert ctl.signal is None
+    assert liquidctl.CALLS[-1][:4] == ("color", "sync", "fixed", [[0, 255, 0]])  # its own lighting again
+    assert openrgb.LOG[-1][2:4] == ("Static", [(0, 255, 0)])
+
+    ctl.set_signal({"stall": False, "temp": {"source": "cpu", "above": 80}})
+    ctl.src_values["cpu"] = 81
+    ctl._run_lighting()
+    assert "over 80 °C" in ctl.signal
+    ctl.src_values["cpu"] = 78.5  # within 3 °C: still hot
+    ctl._run_lighting()
+    assert ctl.signal
+    ctl.src_values["cpu"] = 76
+    ctl._run_lighting()
+    assert ctl.signal is None
+    ctl.set_signal({"enabled": False, "test": True})
+    assert ctl.signal == "Test"
+    with pytest.raises(ApiError):
+        ctl.set_signal({"color": "red"})

@@ -19,6 +19,10 @@ All notable changes to ThermalHub are documented here. The format follows
   OpenRGB every 2 s: an OpenRGB effect such as AudioSync, or another program, is visible in the
   dashboard. Hidden devices are listed too, read-only. Modes that run on the device itself, such
   as Rainbow, say that their colours can't be read back (#28).
+- **Alert lighting**: the lights show a problem across the room. While a fan or pump has stopped,
+  ThermalHub has lost a device or a temperature is over a limit, the chosen NZXT and OpenRGB
+  lights turn to a warning colour, flashing if you like, and go back to their own lighting when
+  it clears. Off by default; a Test button shows it for 10 s (#24).
 
 ## [0.4.1] — 2026-12-08
 

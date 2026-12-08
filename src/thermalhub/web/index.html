@@ -164,6 +164,11 @@ input[type=text],input[type=password],input[type=number],input[type=time]{color-
 .sset{padding:14px 0;border-bottom:1px solid var(--line)}.sset:last-child{border-bottom:0}
 .sset h3{margin:0 0 4px;font-size:14px}
 .hint{color:var(--muted);font-size:12px;margin:2px 0 4px}
+.h2row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.h2row h2{margin:0}
+.ticks{display:flex;flex-direction:column;gap:6px;margin:6px 0 10px}
+.tick{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
+.tick input{width:16px;height:16px;accent-color:var(--accent);margin:0}
 .sset .row label{min-width:132px}
 .sset .curve{max-width:440px}
 .fbgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}@media (max-width:640px){.fbgrid{grid-template-columns:1fr}}
@@ -306,6 +311,7 @@ const demo = (() => {
     },
     presets: { "Quiet": {}, "Gaming": {} },
     orgbActive: { "0:ASUS ROG STRIX Z490-E GAMING": "Static", "1:Kingston Fury DDR4": "Spectrum Cycle" },
+    signal: { enabled: false, color: "#ff2d2d", flash: true, stall: true, lost: true, temp: { source: "cpu", above: 85 }, devices: [] },
   };
   st.cfgBase = { pump_min_duty: 60, fan_min_duty: 20, case_fan_min_duty: 20, gpu_fan_min_duty: 25, release_duty: 70, alert_webhook: "", poll_interval: 2, cpu_sensor: "auto", hwmon: true, nvidia: true,
     openrgb: { enabled: true, host: "127.0.0.1", port: 6742, exclude: ["NZXT"] },
@@ -391,7 +397,8 @@ const demo = (() => {
         { name: "Kingston Fury DDR4", hidden: false, mode: "Rainbow", zones: [], note: "Rainbow runs on the device itself; its colours can't be read back" },
         { name: "NZXT Kraken 2023", hidden: true, mode: "Direct", zones: [{ name: "Ring", colors: ["#3fb8e8"] }] },
       ] },
-      settings: { color: st.settings.color, lcd: st.settings.lcd, openrgb: st.settings.openrgb },
+      settings: { color: st.settings.color, lcd: st.settings.lcd, openrgb: st.settings.openrgb, signal: st.signal },
+      signal: { active: st.signal.enabled && cpu > 85 ? "CPU · coretemp/Package id 0 is over 85 °C" : null, targets: [{ id: `lc:${KR}`, name: "NZXT Kraken 2023" }, { id: "orgb:0:ASUS ROG STRIX Z490-E GAMING", name: "ASUS ROG STRIX Z490-E GAMING" }] },
       presets: Object.keys(st.presets).sort(),
       schedule: st.schedule || [{ at: "23:00", preset: "Quiet" }, { profile: "performance", preset: "Gaming" }], power_profile: "balanced",
       system: (() => {
@@ -415,6 +422,7 @@ const demo = (() => {
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
     else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else if (body.action === "sensors") Object.assign(l, { screen: "sensors", sensors: body.value }); else l[body.action] = body.value; }
+    else if (path === "/api/signal") { if (!body.test) Object.assign(st.signal, body); }
     else if (path === "/api/openrgb") { const { device, ...cfg } = body; st.settings.openrgb[device] = cfg; st.orgbActive[device] = body.mode === "temperature" ? "Direct" : body.mode; }
     else if (path === "/api/lighting/sync") { st.rev++; return { ok: true, result: { devices: 3, errors: [] } }; }
     else if (path === "/api/presets") st.presets[body.name] = {};
@@ -845,6 +853,8 @@ function groupCard(chs) {
 }
 
 function updateReadouts() {
+  const sh = document.querySelector("[data-signal]");
+  if (sh) sh.textContent = S.signal?.active ? `Showing: ${S.signal.active}` : S.settings.signal?.enabled ? "No problem now." : "Off.";
   document.querySelector('[data-live="orgb"]')?.replaceWith(liveColors());
   for (const ch of S.channels || []) {
     const r = document.querySelector(`[data-read="${CSS.escape(ch.id)}"]`);
@@ -963,6 +973,38 @@ function syncCard(n) {
       el("div", { class: "row" }, el("label", {}, ""), el("div", { class: "swatches" }, SWATCHES.map(s => el("button", { style: `background:${s}`, title: s, onclick: () => { e.color = s; rerender(); } }))))]
       : e.mode === "temperature" ? tempRows(e.t, rerender) : [el("p", { class: "hint" }, "Turns every light off.")]),
     el("div", { class: "actions" }, el("button", { class: "btn primary", onclick: go }, "Apply to all")));
+  return card;
+}
+
+// Alert lighting: the lights show a problem across the room, then go back to their own lighting
+function signalCard() {
+  const saved = S.settings.signal, sg = S.signal || { targets: [] };
+  const e = edits.signal ||= { ...saved, temp: saved.temp ? { ...saved.temp } : null, t: saved.temp || { source: tempOf().source, above: 85 },
+    devices: saved.devices.length ? [...saved.devices] : sg.targets.map(t => t.id) };
+  const card = el("div", { class: "card" });
+  const rerender = () => card.replaceWith(signalCard());
+  const tick = (label, on, set) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: on, onchange: ev => { set(ev.target.checked); rerender(); } }), label);
+  const sw = el("button", { class: "switch" + (e.enabled ? " on" : ""), role: "switch", "aria-checked": String(e.enabled), "aria-label": "Alert lighting on/off", onclick: () => { e.enabled = !e.enabled; rerender(); } }, el("i"));
+  const save = ev => apply("/api/signal", { enabled: e.enabled, color: e.color, flash: e.flash, stall: e.stall, lost: e.lost, temp: e.temp,
+    devices: e.devices.length === sg.targets.length ? [] : e.devices }, e.enabled ? "Alert lighting on" : "Alert lighting off", ev.target).then(() => delete edits.signal);
+  card.append(...[el("div", { class: "h2row" }, el("h2", {}, "Alert lighting"), sw),
+    el("p", { class: "desc" }, "Turns the lights to a warning colour while there is a problem, then back to their own lighting."),
+    el("p", { class: "hint", "data-signal": "1" }, sg.active ? `Showing: ${sg.active}` : saved.enabled ? "No problem now." : "Off."),
+    el("div", { class: "ticks" },
+      tick("A fan or pump stopped", e.stall, v => (e.stall = v)),
+      tick("ThermalHub lost a device", e.lost, v => (e.lost = v)),
+      el("div", { class: "inl" }, tick("Temperature over", !!e.temp, v => (e.temp = v ? { ...e.t } : null)),
+        el("input", { type: "number", min: 30, max: 110, value: e.t.above, "aria-label": "Limit in °C", onchange: ev => { e.t.above = +ev.target.value; if (e.temp) e.temp.above = e.t.above; } }), "°C")),
+    e.temp ? el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => { e.t.source = e.temp.source = ev.target.value; } },
+      (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === e.temp.source }, s.label)))) : null,
+    el("div", { class: "row" }, el("label", {}, "Color"), el("div", { class: "colors" }, el("input", { type: "color", value: e.color, oninput: ev => (e.color = ev.target.value) }),
+      tick("Flash", e.flash, v => (e.flash = v)))),
+    sg.targets.length ? el("div", { class: "row", style: "align-items:flex-start" }, el("label", {}, "On"), el("div", { class: "ticks" }, sg.targets.map(t =>
+      tick(t.name, e.devices.includes(t.id), v => { e.devices = v ? [...e.devices, t.id] : e.devices.filter(x => x !== t.id); }))))
+      : el("p", { class: "hint" }, "Set a device's lighting first: alert lighting uses the lighting ThermalHub sets."),
+    el("div", { class: "actions" },
+      el("button", { class: "btn", title: "Shows the alert for 10 s", onclick: ev => apply("/api/signal", { test: true }, "Showing the alert for 10 s", ev.target) }, "Test"),
+      el("button", { class: "btn primary", onclick: save }, "Save"))].filter(Boolean));
   return card;
 }
 
@@ -1114,6 +1156,7 @@ function renderControls() {
   for (const ch of chans.filter(c => c.backend === "liquidctl")) box.append(channelCard(ch));
   const nLight = S.devices.filter(d => d.color?.channels?.length).length + (S.openrgb?.connected ? S.openrgb.devices.length : 0);
   if (nLight > 1) box.append(syncCard(nLight));
+  if (nLight && S.settings.signal) box.append(signalCard());
   for (const dev of S.devices) {
     if (dev.color?.channels?.length) box.append(lightCard(dev));
     if (dev.lcd) box.append(lcdCard(dev));
