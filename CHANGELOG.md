@@ -6,6 +6,10 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-08
+
+Closes the P2 milestone: the Kraken LCD, unified lighting and help with motherboard fan drivers.
+
 ### Added
 
 - Kraken LCD pictures: **Upload picture** on the Pump screen card crops a picture to the screen and
@@ -30,6 +34,10 @@ All notable changes to ThermalHub are documented here. The format follows
 - Handing a header back to automatic on the out-of-tree nct6687 driver used a value it refuses.
 - OpenRGB is retried every 10 s instead of 30 s, so lighting comes back sooner after OpenRGB
   restarts (OpenRGB 1.1 can crash in its USB hotplug code).
+
+### Changed
+
+- Pillow is listed as a direct dependency; it was already installed with liquidctl.
 
 ## [0.3.0] — 2026-12-07
 
@@ -142,7 +150,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.1...v0.1.2
