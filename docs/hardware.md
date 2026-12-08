@@ -89,6 +89,13 @@ OpenRGB 0.9 or newer with the SDK server. Setup switches off OpenRGB's NZXT dete
 ThermalHub hides devices matching `openrgb.exclude`, so liquidctl and OpenRGB never drive the same
 controller.
 
+* **OpenRGB 1.1 crashes when a Genesis Xenon 200 mouse is written to** (Flathub build, seen on
+  Linux Mint 22.3). Its server restarts by itself, but every restore of the mouse's lighting crashed
+  it again. Add `Genesis` under **Settings → OpenRGB → Hide**. Should any device do this,
+  ThermalHub notices after two crashes in a row and pauses its automatic OpenRGB writes (restoring
+  lighting, temperature colours), says so in the Setup list, and resumes when the OpenRGB settings
+  change.
+
 ### Music- and screen-reactive lighting
 
 ThermalHub sets lighting to colours, effects the device stores, and temperature colours. For
@@ -105,7 +112,7 @@ Ambient follows the screen. They work on devices that have a *Direct* mode.
    `flatpak override --user --socket=pulseaudio org.openrgb.OpenRGB`. This works on PipeWire
    systems too.
 3. **Give the devices to the plugin.** In ThermalHub, **Settings → OpenRGB → Hide**, add the
-   device's name, for example `Kingston` or `Mystic Light`. ThermalHub then never writes to it:
+   device's name as the Other RGB card shows it, for example `MS-7C75` for an MSI MPG Z490 Gaming Plus. ThermalHub then never writes to it:
    not on reconnect, not from **All lighting**, not for temperature colours. The match is part
    of the name or vendor, so `Kingston` hides every Kingston device. Leave a device visible in
    one program only.

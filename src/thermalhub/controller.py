@@ -502,7 +502,7 @@ class Controller:
                         cfg,
                         lambda h, d=dev, c=ch: self.lc.set_color(d, c, {"mode": "fixed", "colors": [h]}),
                     )
-        if self.orgb.connected:
+        if self.orgb.connected and not self.orgb.paused:
             for dev_id, cfg in self.state["openrgb"].items():
                 if cfg.get("mode") == "temperature":
                     self._send_temp(
@@ -1160,7 +1160,8 @@ class Controller:
                             self._run_lcd(dev)
                         except Exception as e:
                             log.warning("%s: sensor screen: %s", dev.key, e)
-                if self.orgb.ensure():
+                if self.orgb.ensure() and not self.orgb.paused:
+                    self.orgb.restored()
                     self._apply_openrgb()
             self.stop.wait(self.cfg["poll_interval"])
 
@@ -1399,6 +1400,15 @@ class Controller:
                 "OpenRGB server not running",
                 o.error,
                 "Setup installs OpenRGB and starts its server at login: " + SETUP,
+            )
+        elif o.paused:
+            add(
+                "openrgb",
+                "warn",
+                "OpenRGB crashed twice right after ThermalHub restored its lighting",
+                "Automatic restore and temperature colours are paused for OpenRGB devices. A device is "
+                "probably crashing OpenRGB (seen with a Genesis Xenon 200 mouse): add it under OpenRGB → "
+                "Hide, which also ends the pause.",
             )
         else:
             n = len(o.describe().get("devices", []))

@@ -123,6 +123,39 @@ def test_openrgb_devices_found_after_connecting_get_their_settings(make_controll
     assert ctl.orgb.ensure() is False  # at most every RETRY s
 
 
+def test_openrgb_crashing_after_each_restore_pauses_automatic_writes(make_controller, monkeypatch):
+    from thermalhub import orgb
+
+    ctl = make_controller()
+    o = ctl.orgb
+    clock = [1000.0]
+    monkeypatch.setattr(orgb.time, "monotonic", lambda: clock[0])
+    o.last_try = float("-inf")
+    o.ensure()  # connected
+    for _ in range(2):  # restore, then the server dies 20 s later (as a Genesis Xenon 200 makes it)
+        o.restored()
+        clock[0] += 20
+        o.drop(OSError("SDK server did not respond to previous request"))
+        o.last_try = float("-inf")
+        assert o.ensure() is True
+    assert o.paused
+    mobo = next(c for c in ctl.setup_checks() if c["id"] == "openrgb")
+    assert mobo["status"] == "warn" and "Hide" in mobo["detail"]
+
+    calls = []
+    monkeypatch.setattr(o, "apply", lambda *a: calls.append(a))
+    ctl.state["openrgb"] = {"x": {"mode": "temperature", "source": "cpu", "colors": ["#000000", "#ffffff"], "range": [0, 1]}}
+    ctl.src_values["cpu"] = 50
+    ctl._run_lighting()
+    assert calls == []  # no temperature colours either
+
+    o.crashes, o.restored_at = 1, clock[0]  # a restore that survives the window clears the count
+    clock[0] += 31
+    o.last_try = float("-inf")
+    o.ensure()
+    assert o.crashes == 0 and not o.paused
+
+
 def test_openrgb_first_try_right_after_boot(monkeypatch):
     import time
 

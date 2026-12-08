@@ -16,6 +16,9 @@ log = logging.getLogger("thermalhub.openrgb")
 
 class OrgbBackend:
     RETRY = 10  # OpenRGB 1.1 crashes now and then and restarts in ~5 s; come back soon after
+    # A connection lost this soon after an automatic restore counts as a crash it caused. We only
+    # notice a dead server at our next requests, ~20 s later.
+    CRASH_WINDOW = 30
 
     def __init__(self, cfg):
         self.enabled = bool(cfg.get("enabled", True))
@@ -27,6 +30,11 @@ class OrgbBackend:
         # Not 0.0: monotonic() counts from boot, so 0.0 skips the first try for RETRY s after boot.
         self.last_try = float("-inf")
         self.lib = None
+        # OpenRGB 1.1 crashes on a write to some devices (seen: Genesis Xenon 200). Restoring their
+        # setting after each restart would crash it forever, so two crashes in a row right after
+        # an automatic restore pause automatic writes until the OpenRGB settings change.
+        self.restored_at = None
+        self.crashes = 0
         if self.enabled:
             try:
                 import openrgb
@@ -40,6 +48,13 @@ class OrgbBackend:
     def connected(self):
         return self.client is not None
 
+    @property
+    def paused(self):
+        return self.crashes >= 2
+
+    def restored(self):
+        self.restored_at = time.monotonic()
+
     def ensure(self):
         """Connect if not connected, else refresh the device list (at most every RETRY s).
         Returns True when there is something to apply saved settings to: a new connection, or a
@@ -49,6 +64,8 @@ class OrgbBackend:
         if time.monotonic() - self.last_try < self.RETRY:
             return False
         self.last_try = time.monotonic()
+        if self.restored_at is not None and self.last_try - self.restored_at >= self.CRASH_WINDOW:
+            self.restored_at, self.crashes = None, 0  # it survived the restore
         if self.client is not None:
             # OpenRGB announces device-list changes (its detection finishing ~20 s after start,
             # hotplug), but the client only reads that when it next asks; so ask now and then.
@@ -74,6 +91,11 @@ class OrgbBackend:
 
     def drop(self, e):
         log.warning("OpenRGB connection lost: %s", e)
+        if self.restored_at is not None and time.monotonic() - self.restored_at < self.CRASH_WINDOW:
+            self.crashes += 1
+            if self.paused:
+                log.error("OpenRGB crashed twice right after lighting was restored; automatic restore paused")
+        self.restored_at = None
         self.error = str(e)
         try:
             self.client.disconnect()

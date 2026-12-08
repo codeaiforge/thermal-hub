@@ -13,6 +13,10 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Fixed
 
+- OpenRGB could be crashed in a loop: OpenRGB 1.1 crashes when a Genesis Xenon 200 mouse is written
+  to, and ThermalHub restored that mouse's lighting after every restart. ThermalHub now pauses its
+  automatic OpenRGB writes after two crashes in a row right after a restore and says so in the
+  Setup list; hiding the device under Settings → OpenRGB ends the pause.
 - OpenRGB devices found after ThermalHub connected (OpenRGB detects for ~20 s after it starts, and
   after a crash) never appeared, and Other RGB said it lists no devices. ThermalHub now refreshes
   the device list every 10 s and applies saved lighting to devices that appear.
