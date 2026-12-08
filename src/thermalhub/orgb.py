@@ -26,6 +26,7 @@ class OrgbBackend:
         self.port = int(cfg.get("port", 6742))
         self.exclude = [e.lower() for e in cfg.get("exclude", ["NZXT"])]
         self.client = None
+        self.count = 0  # devices at the last ensure(): refresh() must not hide a change from it
         self.error = None
         # Not 0.0: monotonic() counts from boot, so 0.0 skips the first try for RETRY s after boot.
         self.last_try = float("-inf")
@@ -69,19 +70,20 @@ class OrgbBackend:
         if self.client is not None:
             # OpenRGB announces device-list changes (its detection finishing ~20 s after start,
             # hotplug), but the client only reads that when it next asks; so ask now and then.
-            n = len(self.client.devices)
             try:
                 self.client.update()
             except Exception as e:
                 self.drop(e)
                 return False
-            if len(self.client.devices) != n:
-                log.info("OpenRGB now lists %d devices (was %d)", len(self.client.devices), n)
+            n, self.count = self.count, len(self.client.devices)
+            if self.count != n:
+                log.info("OpenRGB now lists %d devices (was %d)", self.count, n)
                 return True
             return False
         try:
             self.client = self.lib.OpenRGBClient(self.host, self.port, "thermalhub")
             self.error = None
+            self.count = len(self.client.devices)
             log.info("connected to OpenRGB at %s:%s (%d devices)", self.host, self.port, len(self.client.devices))
             return True
         except Exception as e:
@@ -102,6 +104,39 @@ class OrgbBackend:
         except Exception:
             pass
         self.client = None
+
+    def refresh(self):
+        """Re-read every device's mode and colours, so the dashboard shows what the lights show.
+        A read only: OpenRGB answers from its own copy, without touching the devices."""
+        if self.client is None:
+            return
+        try:
+            self.client.update()
+        except Exception as e:
+            self.drop(e)
+
+    def _live(self, d, hidden):
+        """What a device shows now: colours per zone, or why they can't be read back."""
+        F = self.lib.utils.ModeFlags
+        m = d.modes[d.active_mode] if 0 <= d.active_mode < len(d.modes) else None
+        out = {"name": d.name, "hidden": hidden, "mode": m.name if m else None, "zones": [], "note": None}
+
+        def hexes(cs, most=12):  # a long strip is sampled: enough to draw its gradient
+            cs = list(cs or [])
+            cs = [cs[i * len(cs) // most] for i in range(most)] if len(cs) > most else cs
+            return [f"#{c.red:02x}{c.green:02x}{c.blue:02x}" for c in cs]
+
+        if m is None:
+            out["note"] = "no active mode"
+        elif m.name.lower() == "off":
+            out["note"] = "off"
+        elif F.HAS_PER_LED_COLOR in m.flags:
+            out["zones"] = [{"name": z.name, "colors": c} for z in d.zones or [] if (c := hexes(getattr(z, "colors", None)))]
+        elif F.HAS_MODE_SPECIFIC_COLOR in m.flags and m.colors:
+            out["zones"] = [{"name": m.name, "colors": hexes(m.colors)}]
+        else:
+            out["note"] = f"{m.name} runs on the device itself; its colours can't be read back"
+        return out
 
     def _visible(self):
         for idx, d in enumerate(self.client.devices):
@@ -163,6 +198,8 @@ class OrgbBackend:
                         "zones": [z.name for z in getattr(d, "zones", None) or []],
                     }
                 )
+            shown = {id(d) for _sid, _idx, d in self._ids()}
+            out["live"] = [self._live(d, id(d) not in shown) for d in self.client.devices]
         except Exception as e:
             self.drop(e)
             out["connected"], out["error"] = False, str(e)

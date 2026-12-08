@@ -53,6 +53,11 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .read{display:flex;gap:16px;margin:6px 0 12px;font-variant-numeric:tabular-nums}
 .read b{font-size:20px;font-weight:650}
 .read span{color:var(--muted);font-size:12px;display:block}
+.live{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.liverow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px}
+.liverow .ln{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.liverow .zs{display:flex;gap:4px;flex-shrink:0}
+.liverow .z{width:34px;height:14px;border-radius:4px;border:1px solid var(--line)}
 .why{color:var(--muted);font-size:12px;line-height:1.4;margin:-4px 0 10px;min-height:1.4em}
 .seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px;margin-bottom:12px;overflow-x:auto}
 .seg button{flex:1;border:0;background:transparent;padding:7px 8px;border-radius:7px;cursor:pointer;color:var(--muted);font-size:13px;white-space:nowrap}
@@ -381,6 +386,10 @@ const demo = (() => {
       openrgb: { enabled: true, connected: true, error: null, devices: [
         { id: "0:ASUS ROG STRIX Z490-E GAMING", name: "ASUS ROG STRIX Z490-E GAMING", type: "Motherboard", active: st.orgbActive["0:ASUS ROG STRIX Z490-E GAMING"], modes: orgbModes, zones: ["Aura Mainboard", "Aura Addressable 1"] },
         { id: "1:Kingston Fury DDR4", name: "Kingston Fury DDR4", type: "Dram", active: st.orgbActive["1:Kingston Fury DDR4"], modes: orgbModes, zones: ["DRAM"] },
+      ], live: [
+        { name: "ASUS ROG STRIX Z490-E GAMING", hidden: false, mode: "Direct", zones: [{ name: "Aura Mainboard", colors: ["#8b7bff"] }, { name: "Aura Addressable 1", colors: [0, 1, 2, 3, 4, 5].map(i => `hsl(${(s * 40 + i * 60) % 360} 90% 60%)`) }] },
+        { name: "Kingston Fury DDR4", hidden: false, mode: "Rainbow", zones: [], note: "Rainbow runs on the device itself; its colours can't be read back" },
+        { name: "NZXT Kraken 2023", hidden: true, mode: "Direct", zones: [{ name: "Ring", colors: ["#3fb8e8"] }] },
       ] },
       settings: { color: st.settings.color, lcd: st.settings.lcd, openrgb: st.settings.openrgb },
       presets: Object.keys(st.presets).sort(),
@@ -836,6 +845,7 @@ function groupCard(chs) {
 }
 
 function updateReadouts() {
+  document.querySelector('[data-live="orgb"]')?.replaceWith(liveColors());
   for (const ch of S.channels || []) {
     const r = document.querySelector(`[data-read="${CSS.escape(ch.id)}"]`);
     if (r) r.replaceWith(readout(ch));
@@ -849,6 +859,17 @@ function updateReadouts() {
 }
 
 /* ------------------------------------------------------------------ OpenRGB */
+// What each OpenRGB device shows now, read back every poll; hidden devices too, read-only
+const zoneBg = cs => cs.length > 1 ? `linear-gradient(90deg,${cs.join(",")})` : cs[0];
+function liveColors() {
+  const live = S.openrgb?.live || [];
+  return el("div", { class: "live", "data-live": "orgb" }, live.length ? el("p", { class: "hint" }, "Showing now") : null,
+    live.map(d => el("div", { class: "liverow" },
+      el("span", { class: "ln" }, d.name, d.hidden ? el("small", {}, " hidden") : null),
+      d.zones.length ? el("span", { class: "zs" }, d.zones.map(z => el("span", { class: "z", title: `${z.name}: ${z.colors.length > 1 ? "several colours" : z.colors[0]}`, style: `background:${zoneBg(z.colors)}` })))
+        : el("small", { class: "ln" }, d.note || ""))));
+}
+
 function openrgbCard() {
   const o = S.openrgb;
   const card = el("div", { class: "card" });
@@ -859,7 +880,7 @@ function openrgbCard() {
       el("p", { class: "desc", style: "margin-top:8px" }, "In OpenRGB open the ", el("b", {}, "SDK Server"), " tab (top bar, next to Devices and Settings) and press ", el("b", {}, "Start Server"), ", or launch it with ", el("code", {}, "openrgb --startminimized --server"), ". ThermalHub reconnects within 10 s."));
     return card;
   }
-  if (!o.devices.length) { card.append(el("p", { class: "desc" }, "OpenRGB is connected but lists no devices (NZXT devices are controlled above).")); return card; }
+  if (!o.devices.length) { card.append(el("p", { class: "desc" }, o.live?.length ? "Every OpenRGB device is hidden, so ThermalHub only shows their colours." : "OpenRGB is connected but lists no devices (NZXT devices are controlled above)."), liveColors()); return card; }
   const e = edits["orgb"] ||= { dev: o.devices[0].id, per: {} };
   if (!o.devices.some(d => d.id === e.dev)) e.dev = o.devices[0].id;
   const dev = o.devices.find(d => d.id === e.dev);
@@ -895,7 +916,7 @@ function openrgbCard() {
   card.append(el("div", { class: "actions" }, el("span", { class: "note" }, dev.active ? `Now: ${dev.active}` : ""),
     el("button", { class: "btn primary", onclick: ev => apply("/api/openrgb", isT ? { device: dev.id, mode: "temperature", ...pe.t }
       : { device: dev.id, mode: mode.name, colors: pe.colors.slice(0, ncol), speed: mode.has_speed ? pe.speed : null, zones: zones.length ? Object.fromEntries(zones.filter(z => pe.zones[z]).map(z => [z, pe.zones[z]])) : undefined },
-      `${dev.name}: ${isT ? "temperature colours" : mode.name}`, ev.target) }, "Apply")));
+      `${dev.name}: ${isT ? "temperature colours" : mode.name}`, ev.target) }, "Apply")), liveColors());
   return card;
 }
 

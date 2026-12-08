@@ -1220,6 +1220,7 @@ class Controller:
                 if self.orgb.ensure() and not self.orgb.paused:
                     self.orgb.restored()
                     self._apply_openrgb()
+                self.orgb.refresh()
             self.stop.wait(self.cfg["poll_interval"])
 
     # ------------------------------------------------------------------ settings (dashboard)

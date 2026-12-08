@@ -15,6 +15,10 @@ All notable changes to ThermalHub are documented here. The format follows
   and what changed it (response time, hysteresis, floor, a missing sensor); otherwise who is in
   control (ThermalHub, the BIOS, the GPU driver or the cooler). It also names what last set it
   (by hand, a preset or a scheduled preset) and when. The same is in `/api/state` as `why` (#23).
+- **Other RGB** shows what each OpenRGB device shows now, one swatch per zone, read back from
+  OpenRGB every 2 s: an OpenRGB effect such as AudioSync, or another program, is visible in the
+  dashboard. Hidden devices are listed too, read-only. Modes that run on the device itself, such
+  as Rainbow, say that their colours can't be read back (#28).
 
 ## [0.4.1] — 2026-12-08
 

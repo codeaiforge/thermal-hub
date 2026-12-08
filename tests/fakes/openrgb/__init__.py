@@ -15,9 +15,11 @@ class _Meta:
 class Zone:
     def __init__(self, dev, name):
         self.dev, self.name = dev, name
+        self.colors = [utils.RGBColor(0, 0, 0)] * 30
 
     def set_color(self, color):
         LOG.append(("zone", self.dev, self.name, (color.red, color.green, color.blue)))
+        self.colors = [color] * len(self.colors)
 
 
 class Device:
@@ -36,10 +38,13 @@ class Device:
 
     def set_mode(self, mode):
         LOG.append(("mode", self.name, mode.name, [(c.red, c.green, c.blue) for c in mode.colors or []], mode.speed))
+        self.modes[[m.name for m in self.modes].index(mode.name)].colors = list(mode.colors or [])
         self.active_mode = [m.name for m in self.modes].index(mode.name)
 
     def set_color(self, color):
         LOG.append(("color", self.name, (color.red, color.green, color.blue)))
+        for z in self.zones:
+            z.colors = [color] * len(z.colors)
 
 
 class OpenRGBClient:

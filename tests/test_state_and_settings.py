@@ -101,6 +101,24 @@ def test_openrgb_hides_nzxt_and_applies(make_controller):
         ctl.set_openrgb({"device": "2:NZXT Kraken 2023", "mode": "Static", "colors": ["#ff0000"]})
 
 
+def test_openrgb_shows_current_colours(make_controller):
+    ctl = make_controller()
+    ctl.orgb.ensure()
+    mb = "ASUS ROG STRIX Z490-E@A0202105210B"
+    ctl.set_openrgb({"device": mb, "mode": "Direct", "colors": ["#ff0000"], "zones": {"Aura Addressable 1": "#00ff00"}})
+    ctl.orgb.refresh()
+    live = {d["name"]: d for d in ctl.orgb.describe()["live"]}
+    assert [(z["name"], z["colors"]) for z in live["ASUS ROG STRIX Z490-E"]["zones"]] == [
+        ("Aura Mainboard", ["#ff0000"] * 12),  # a 30-LED zone is sampled to 12
+        ("Aura Addressable 1", ["#00ff00"] * 12),
+    ]
+    assert live["NZXT Kraken 2023"]["hidden"] and not live["Kingston Fury DDR4"]["hidden"]
+    ctl.set_openrgb({"device": "Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58", "mode": "Breathing", "colors": ["#0000ff"]})
+    assert ctl.orgb.describe()["live"][1]["zones"] == [{"name": "Breathing", "colors": ["#0000ff"]}]
+    ctl.set_openrgb({"device": "Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58", "mode": "Rainbow"})
+    assert "can't be read back" in ctl.orgb.describe()["live"][1]["note"]
+
+
 def test_openrgb_devices_found_after_connecting_get_their_settings(make_controller, monkeypatch):
     import openrgb
 
@@ -109,7 +127,7 @@ def test_openrgb_devices_found_after_connecting_get_their_settings(make_controll
     ctl = make_controller()
     ctl.orgb.ensure()
     later = ctl.orgb.client.devices
-    ctl.orgb.client.devices = []  # connected while OpenRGB was still detecting
+    ctl.orgb.client.devices, ctl.orgb.count = [], 0  # connected while OpenRGB was still detecting
     ctl.state["openrgb"] = {"Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58": {"mode": "Static", "colors": ["#00ff00"]}}
     clock = [1000.0]
     monkeypatch.setattr(orgb.time, "monotonic", lambda: clock[0])
