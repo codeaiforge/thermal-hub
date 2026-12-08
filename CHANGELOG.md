@@ -6,6 +6,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-08
+
+Fixes from running 0.4.0 on real hardware: OpenRGB devices that appear late, a crash loop with
+OpenRGB 1.1, and steadier fan calibration.
+
 ### Added
 
 - Docs: music- and screen-reactive lighting with the OpenRGB Effects plugin next to ThermalHub,
@@ -167,7 +172,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.1.2...v0.2.0
