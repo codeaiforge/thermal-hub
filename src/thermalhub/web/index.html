@@ -53,7 +53,7 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .read{display:flex;gap:16px;margin:6px 0 12px;font-variant-numeric:tabular-nums}
 .read b{font-size:20px;font-weight:650}
 .read span{color:var(--muted);font-size:12px;display:block}
-.live{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.showing{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 .liverow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px}
 .liverow .ln{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .liverow .zs{display:flex;gap:4px;flex-shrink:0}
@@ -863,7 +863,7 @@ function updateReadouts() {
 const zoneBg = cs => cs.length > 1 ? `linear-gradient(90deg,${cs.join(",")})` : cs[0];
 function liveColors() {
   const live = S.openrgb?.live || [];
-  return el("div", { class: "live", "data-live": "orgb" }, live.length ? el("p", { class: "hint" }, "Showing now") : null,
+  return el("div", { class: "showing", "data-live": "orgb" }, live.length ? el("p", { class: "hint" }, "Showing now") : null,
     live.map(d => el("div", { class: "liverow" },
       el("span", { class: "ln" }, d.name, d.hidden ? el("small", {}, " hidden") : null),
       d.zones.length ? el("span", { class: "zs" }, d.zones.map(z => el("span", { class: "z", title: `${z.name}: ${z.colors.length > 1 ? "several colours" : z.colors[0]}`, style: `background:${zoneBg(z.colors)}` })))
