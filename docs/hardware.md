@@ -16,6 +16,7 @@ devices only. Reports of real hardware are very welcome: run
 | NZXT 2023 RGB Controller | liquidctl | 0.4.0 | All lighting (colour, temperature colours, off) and temperature colours following the CPU |
 | MSI MPG Z490 Gaming Plus (Nuvoton NCT6687D) | hwmon, `nct6683` | 0.1.1 | Detected, fan speeds read; headers correctly read-only (needs the out-of-tree `nct6687d` driver for control) |
 | MSI MPG Z490 Gaming Plus (Nuvoton NCT6687D) | hwmon, `nct6687d` via `--fan-driver` | 0.4.0 | Driver built with DKMS and loaded; System Fan #1 at Fixed 30 % → 466 rpm and 90 % → 1242 rpm; curve; handed back to the BIOS on Auto, on stop and after `kill -9` |
+| MSI MPG Z490 Gaming Plus (Nuvoton NCT6687D) | hwmon, `nct6687d` | 0.4.0 | `--remove-fan-driver` brings back `nct6683` (read-only) and removes the module, source and blacklist; `--fan-driver` again restores control. Full calibration of System Fan #1: stops at 10 %, restarts at 30 %, back on Auto afterwards |
 | MSI Mystic Light (same board) | OpenRGB 1.1 Flatpak | 0.1.0 | Detected through the SDK server |
 | GeForce GTX 1060 6GB (driver 580) | NVML, `--nvidia-control` | 0.1.1 | Floor (25 %), Fixed duty reached, handed back to the driver on clean stop and after `kill -9` |
 
