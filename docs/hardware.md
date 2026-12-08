@@ -88,3 +88,31 @@ back to the kernel's driver. Removing ThermalHub (package or `uninstall.sh`) rem
 OpenRGB 0.9 or newer with the SDK server. Setup switches off OpenRGB's NZXT detectors and
 ThermalHub hides devices matching `openrgb.exclude`, so liquidctl and OpenRGB never drive the same
 controller.
+
+### Music- and screen-reactive lighting
+
+ThermalHub sets lighting to colours, effects the device stores, and temperature colours. For
+lighting that follows music or the screen, use the
+[OpenRGB Effects plugin](https://openrgb.org/plugin_effects.html) next to it. Its audio effects
+are AudioParty, AudioSine, AudioStar, AudioSync, AudioVisualizer and SwirlCirclesAudio, and
+Ambient follows the screen. They work on devices that have a *Direct* mode.
+
+1. **Install the plugin** for the same OpenRGB build. With OpenRGB from Flathub (what
+   `thermalhub-setup` installs): `flatpak install flathub org.openrgb.OpenRGB.Plugin.Effects`.
+   With another OpenRGB, use that build's package from the plugin page; its `.so` files are made
+   for the AppImage.
+2. **Let OpenRGB hear your audio** (Flathub build only; it has no audio access by default):
+   `flatpak override --user --socket=pulseaudio org.openrgb.OpenRGB`. This works on PipeWire
+   systems too.
+3. **Give the devices to the plugin.** In ThermalHub, **Settings → OpenRGB → Hide**, add the
+   device's name, for example `Kingston` or `Mystic Light`. ThermalHub then never writes to it:
+   not on reconnect, not from **All lighting**, not for temperature colours. The match is part
+   of the name or vendor, so `Kingston` hides every Kingston device. Leave a device visible in
+   one program only.
+4. **Run the effect.** Open OpenRGB normally. It connects to the server ThermalHub uses, so the
+   Effects tab sees the same devices. Choose an effect and the hidden devices, then start it.
+   Effects run while that OpenRGB window or its tray icon is open; `--startminimized` starts it in
+   the tray.
+
+To give a device back to ThermalHub, stop the effect, remove the name from **Hide** and apply a
+setting from the **Other RGB** card.

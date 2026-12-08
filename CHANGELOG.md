@@ -6,6 +6,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Docs: music- and screen-reactive lighting with the OpenRGB Effects plugin next to ThermalHub,
+  and how to keep the two off each other's devices (#21).
+
 ### Fixed
 
 - Calibration reads each step until the fan's speed settles (3–8 s) and keeps the median of the
