@@ -21,7 +21,8 @@ from .util import hwmon_chips, natural_key, read_text, write_text
 log = logging.getLogger("thermalhub.hwmon")
 
 # Automatic pwmN_enable value per chip family, used when the saved original was manual.
-AUTO_ENABLE = {"amdgpu": 2, "nct": 5, "it87": 2, "it8": 2, "f71": 2, "w83": 2, "dell_smm": 2}
+# nct6687 (out-of-tree nct6687d driver) refuses 5; prefixes are tried in order, so it comes first.
+AUTO_ENABLE = {"amdgpu": 2, "nct6687": 2, "nct": 5, "it87": 2, "it8": 2, "f71": 2, "w83": 2, "dell_smm": 2}
 MOTHERBOARD_PREFIXES = ("nct", "it87", "it8", "f71", "w83", "asus", "gigabyte", "dell", "thinkpad")
 
 

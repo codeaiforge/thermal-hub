@@ -366,3 +366,19 @@ def test_temperature_colours_sync_all_and_zones(make_controller):
     assert ("zone", "ASUS ROG STRIX Z490-E", "Aura Addressable 1", (255, 128, 0)) in openrgb.LOG
     with pytest.raises(ApiError, match="zones"):
         ctl.set_openrgb({"device": mb, "mode": "Direct", "colors": [], "zones": {"x": "red"}})
+
+
+def test_setup_points_a_read_only_nct6687_at_the_out_of_tree_driver(hwmon, make_controller, monkeypatch):
+    import glob
+    import os
+
+    isdir = os.path.isdir
+    monkeypatch.setattr(os.path, "isdir", lambda p: False if p == "/sys/module/nct6687" else isdir(p))  # not this PC's
+
+    nct = hwmon["nct"]  # the in-kernel nct6683 shows an NCT6687D as "nct6687", with no pwmN_enable
+    with open(f"{nct}/name", "w") as f:
+        f.write("nct6687\n")
+    for p in glob.glob(f"{nct}/pwm*_enable"):
+        os.remove(p)
+    mobo = next(c for c in make_controller().setup_checks() if c["id"] == "mobo")
+    assert mobo["fix"] == "sudo thermalhub-setup --fan-driver=nct6687d"

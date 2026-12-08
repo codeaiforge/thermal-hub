@@ -149,7 +149,7 @@ cd thermal-hub
 | Step | What happens |
 |---|---|
 | Service | System user `thermalhub`, Python environment in `/opt/thermalhub`, hardened systemd unit, suspend/resume hook |
-| Fan controller | Tries the Super I/O drivers (nct6775, nct6683, it87, f71882fg, w83627ehf), which only probe their own ports; falls back to `sensors-detect --auto` (interactive setup only). Whatever works is loaded at every boot |
+| Fan controller | Tries the Super I/O drivers (nct6775, nct6683, it87, f71882fg, w83627ehf), which only probe their own ports; falls back to `sensors-detect --auto` (interactive setup only). Whatever works is loaded at every boot. For chips the kernel can only read (NCT6687D on many MSI boards, newer ITE chips) it names the out-of-tree driver, which `--fan-driver` builds with DKMS on request |
 | Permissions | udev rules and ACLs for USB coolers and fan PWM controls, so the service never needs root |
 | OpenRGB | Installs it (your distribution, else Flathub), runs its SDK server at login as a user service, and switches off OpenRGB's NZXT detectors so the two never fight over a device |
 | Firewall | ufw/firewalld: allows the dashboard port from your local network (and Tailscale) only |
@@ -158,7 +158,8 @@ cd thermal-hub
 | Migration | Carries settings over from the pre-release `nzxt-bridge` and removes it |
 
 Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`,
-`--no-firewall`, `--yes`, `--link`, `--tls`, `--no-tls`. See `thermalhub-setup --help`.
+`--no-firewall`, `--yes`, `--link`, `--tls`, `--no-tls`, `--fan-driver=nct6687d|it87`,
+`--remove-fan-driver`. See `thermalhub-setup --help`.
 </details>
 
 ## First steps

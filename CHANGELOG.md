@@ -21,6 +21,13 @@ All notable changes to ThermalHub are documented here. The format follows
 - *Temperature* lighting: a sensor and two or three colours from cool to hot over a range, on
   liquidctl channels and OpenRGB devices (#19).
 - OpenRGB zones: a colour per zone on per-LED modes such as Direct (#19).
+- `thermalhub-setup --fan-driver=nct6687d` or `=it87` builds an out-of-tree fan driver with DKMS
+  from a pinned upstream commit, after a warning; `--remove-fan-driver` undoes it. Setup and the
+  dashboard's Setup list name it when the kernel can only read the chip (#20).
+
+### Fixed
+
+- Handing a header back to automatic on the out-of-tree nct6687 driver used a value it refuses.
 
 ## [0.3.0] — 2026-12-07
 

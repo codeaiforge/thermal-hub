@@ -42,11 +42,32 @@ Needs the board's Super I/O driver. `thermalhub-setup` tries `nct6775`, `nct6683
 * **ACPI conflict** (common on Gigabyte/ITE): the firmware reserves the chip. Setup detects it;
   `sudo thermalhub-setup --acpi-lax` adds `acpi_enforce_resources=lax` (reboot required).
   Understand the trade-off before enabling it.
-* **Newer ITE chips** may need the out-of-tree `it87` driver.
+* **Newer ITE chips** may need the out-of-tree `it87` driver
+  ([frankcrawford/it87](https://github.com/frankcrawford/it87)).
 * **Nuvoton NCT6687D** (many MSI boards, e.g. MPG Z490 Gaming Plus): the kernel's `nct6683` driver
   loads and shows fan speeds, but its `pwmN` files are read-only and have no `pwmN_enable`, so the
-  headers appear read-only. Fan control needs the out-of-tree `nct6687d` driver, which ThermalHub
-  does not install.
+  headers appear read-only. Fan control needs the out-of-tree `nct6687d` driver
+  ([Fred78290/nct6687d](https://github.com/Fred78290/nct6687d)).
+
+### Out-of-tree drivers
+
+`sudo thermalhub-setup --fan-driver=nct6687d` (or `=it87`) builds the driver with DKMS. It:
+
+1. prints what it is about to do and asks first (`--yes` skips the question);
+2. installs `dkms`, `git` and the kernel headers;
+3. downloads one pinned upstream commit, checked by its hash, never the latest code;
+4. builds and installs it with DKMS, which rebuilds it after kernel updates;
+5. for nct6687d, blacklists the kernel's `nct6683` (only one of the two can own the chip);
+6. loads the new driver and loads it at every boot.
+
+If the build fails nothing is changed. With **Secure Boot** on, the kernel refuses the module until
+the DKMS signing key is enrolled once: `sudo mokutil --import /var/lib/shim-signed/mok/MOK.der`,
+reboot, choose *Enroll MOK* and enter the password you chose.
+
+These drivers run inside the kernel and write to the fan controller directly: a bug can freeze the
+PC, and a wrong board match can set wrong fan speeds until the next reboot. Undo at any time with
+`sudo thermalhub-setup --remove-fan-driver`, which removes the module and the blacklist and goes
+back to the kernel's driver. Removing ThermalHub (package or `uninstall.sh`) removes it too.
 * Headers without `pwmN_enable` are shown read-only.
 * `pwmN` ↔ `fanN` pairing is assumed, which is true for nct67xx and amdgpu.
 

@@ -14,6 +14,10 @@
 #   --no-firewall         don't add a firewall rule
 #   --tls                 serve the dashboard over HTTPS with a self-signed certificate
 #   --no-tls              back to plain HTTP
+#   --fan-driver=NAME     build and install an out-of-tree fan driver with DKMS: nct6687d (Nuvoton
+#                         NCT6687D, many MSI boards) or it87 (newer ITE chips). Kernel code from
+#                         outside your distribution: read the warning it prints first
+#   --remove-fan-driver   undo --fan-driver: remove the DKMS module and go back to the kernel's driver
 #   --yes, -y             answer yes to questions
 #   --link                only print the dashboard links (they contain the access token)
 #   --package             (used by the .deb/.rpm/Arch package scripts) non-interactive; the
@@ -22,7 +26,7 @@
 set -euo pipefail
 [ "$EUID" -eq 0 ] || exec sudo -- "$0" "$@"
 
-NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0 LINK=0 TLS=0
+NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0 LINK=0 TLS=0 FAN_DRIVER=""
 for a in "$@"; do
   case "$a" in
     --nvidia-control) NVIDIA=1 ;;
@@ -35,7 +39,9 @@ for a in "$@"; do
     --link) LINK=1 ;;
     --tls) TLS=1 ;;
     --no-tls) TLS=-1 ;;
-    -h|--help) sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --fan-driver=nct6687d|--fan-driver=it87) FAN_DRIVER="${a#*=}" ;;
+    --remove-fan-driver) FAN_DRIVER=remove ;;
+    -h|--help) sed -n '5,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -120,6 +126,74 @@ pm_has() {  # can the distribution install this package?
     pacman)  pacman -Si "$1" >/dev/null 2>&1 ;;
     *) return 1 ;;
   esac
+}
+
+# Out-of-tree fan drivers, pinned to a reviewed upstream commit (bump deliberately, never "latest").
+FAN_DRV_MARK=$ETC/fan-driver   # "<dkms name> <version>" of the driver setup installed, for the undo
+declare -A FAN_DRV_REPO=([nct6687d]=https://github.com/Fred78290/nct6687d [it87]=https://github.com/frankcrawford/it87)
+declare -A FAN_DRV_REF=([nct6687d]=3e4861052c5d7931e66b6cb6a6484e733ff8a419 [it87]=e4acfda0b104f63d92868ec628775923b1ad9da8)
+declare -A FAN_DRV_MOD=([nct6687d]=nct6687 [it87]=it87)
+declare -A FAN_DRV_INTREE=([nct6687d]=nct6683 [it87]=it87)   # the kernel driver it replaces
+fan_driver_warning() {
+  note "$1 is a fan driver from outside the Linux kernel (${FAN_DRV_REPO[$1]}, GPL-2.0)."
+  note "It is built from source on this PC with DKMS and rebuilt after every kernel update."
+  note "It runs inside the kernel: a bug in it can freeze the PC. It writes to the fan controller"
+  note "chip directly, so a wrong board match can set wrong fan speeds until the next reboot."
+  note "Undo at any time: sudo thermalhub-setup --remove-fan-driver"
+}
+fan_driver_install() {  # fan_driver_install nct6687d|it87
+  local name=$1 ref=${FAN_DRV_REF[$1]} mod=${FAN_DRV_MOD[$1]} old=${FAN_DRV_INTREE[$1]}
+  local ver="th.${ref:0:12}" tmp log=/var/log/thermalhub-fan-driver.log
+  step "Fan driver $name (DKMS)"
+  case "$PM" in
+    apt-get) pm_install "dkms git linux-headers-$(uname -r)" "" "" "" &&   # + the metapackage, so new kernels get headers
+             { ! pm_has linux-headers-generic || pm_install linux-headers-generic "" "" "" || true; } ;;
+    dnf)     pm_install "" "dkms git kernel-devel-$(uname -r)" "" "" ;;
+    zypper)  pm_install "" "" "dkms git kernel-default-devel" "" ;;
+    pacman)  pm_install "" "" "" "dkms git $(cat "/usr/lib/modules/$(uname -r)/pkgbase" 2>/dev/null || echo linux)-headers" ;;
+    *) false ;;
+  esac || { warn "could not install dkms, git and the kernel headers; install them, then run: sudo thermalhub-setup --fan-driver=$name"; return 1; }
+  tmp="$(mktemp -d)"
+  if ! { git clone -q "${FAN_DRV_REPO[$name]}" "$tmp/src" && git -C "$tmp/src" -c advice.detachedHead=false checkout -q "$ref" &&
+         [ "$(git -C "$tmp/src" rev-parse HEAD)" = "$ref" ]; }; then
+    rm -rf "$tmp"; warn "could not download $name at commit ${ref:0:12}"; return 1
+  fi
+  [ -f "$FAN_DRV_MARK" ] && fan_driver_remove quiet
+  rm -rf "/usr/src/$name-$ver"; mkdir -p "/usr/src/$name-$ver"
+  (cd "$tmp/src" && git archive HEAD) | tar -x -C "/usr/src/$name-$ver"; rm -rf "$tmp"
+  echo "$ver" > "/usr/src/$name-$ver/VERSION"
+  sed -i "s/^PACKAGE_VERSION=.*/PACKAGE_VERSION=\"$ver\"/" "/usr/src/$name-$ver/dkms.conf"
+  if ! { dkms add -m "$name" -v "$ver" && dkms install -m "$name" -v "$ver"; } >"$log" 2>&1; then
+    warn "building $name failed (log: $log, and /var/lib/dkms/$name/$ver/build/make.log); nothing was changed"
+    dkms remove -m "$name" -v "$ver" --all >/dev/null 2>&1 || true; rm -rf "/usr/src/$name-$ver"
+    return 1
+  fi
+  mkdir -p "$ETC"; echo "$name $ver" > "$FAN_DRV_MARK"
+  ok "built and installed $name (commit ${ref:0:12}); it is rebuilt after kernel updates"
+  if [ "$old" != "$mod" ]; then echo "blacklist $old" > "/etc/modprobe.d/thermalhub-$name.conf"; sed -i "/^$old\$/d" "$MODS" 2>/dev/null || true; fi
+  systemctl stop thermalhub 2>/dev/null || true   # fans go back to the BIOS while the driver changes
+  modprobe -q -r "$old" 2>/dev/null || true
+  if modprobe "$mod" 2>>"$log"; then
+    persist_module "$mod"; ok "loaded $mod (also at every boot)"
+  elif mokutil --sb-state 2>/dev/null | grep -qi enabled; then
+    persist_module "$mod"
+    warn "Secure Boot is on and refused the new driver. Enrol the DKMS key once: sudo mokutil --import /var/lib/shim-signed/mok/MOK.der (choose a password), reboot, pick Enroll MOK, enter the password"
+  else
+    fan_driver_remove quiet
+    warn "$mod did not load on this board (see: sudo dmesg | tail), so it was removed again and $old is back"
+  fi
+}
+fan_driver_remove() {  # back to the kernel's own driver
+  local name ver
+  [ -f "$FAN_DRV_MARK" ] || { [ "${1:-}" = quiet ] || ok "no fan driver was installed by ThermalHub"; return 0; }
+  read -r name ver < "$FAN_DRV_MARK"
+  [ "${1:-}" = quiet ] || step "Removing fan driver $name"
+  modprobe -q -r "${FAN_DRV_MOD[$name]}" 2>/dev/null || true
+  dkms remove -m "$name" -v "$ver" --all >/dev/null 2>&1 || true
+  rm -rf "/usr/src/$name-$ver" "/etc/modprobe.d/thermalhub-$name.conf" "$FAN_DRV_MARK"
+  sed -i "/^${FAN_DRV_MOD[$name]}\$/d" "$MODS" 2>/dev/null || true
+  modprobe -q "${FAN_DRV_INTREE[$name]}" 2>/dev/null && persist_module "${FAN_DRV_INTREE[$name]}" || true
+  [ "${1:-}" = quiet ] || ok "removed $name; the kernel's ${FAN_DRV_INTREE[$name]} driver is back"
 }
 
 # --------------------------------------------------------------------------- stop while we work
@@ -212,6 +286,14 @@ if [ -e /etc/systemd/system/nzxt-bridge.service ] || [ -d /opt/nzxt-bridge ]; th
 fi
 
 # --------------------------------------------------------------------------- fan controller driver
+if [ "$FAN_DRIVER" = remove ]; then fan_driver_remove
+elif [ -n "$FAN_DRIVER" ]; then
+  step "Out-of-tree fan driver"; fan_driver_warning "$FAN_DRIVER"
+  if [ "$YES" = 1 ] || { [ -t 0 ] && read -r -p "  Build and install $FAN_DRIVER? [y/N] " r && [[ "$r" =~ ^[Yy] ]]; }; then
+    fan_driver_install "$FAN_DRIVER" || true
+  else note "skipped"; fi
+fi
+
 step "Motherboard fan controller"
 modprobe -q coretemp 2>/dev/null || true; modprobe -q k10temp 2>/dev/null || true
 CHIPS="$(pwm_chips)"
@@ -236,8 +318,8 @@ if [ -z "$CHIPS" ]; then
 fi
 if [ -n "$CHIPS" ]; then
   ok "fan controls found: $(echo $CHIPS | tr ' ' ',')"
-  if printf '%s\n' "$CHIPS" | grep -qx nct6687; then
-    warn "nct6687 (Nuvoton NCT6687D, common on MSI boards): the kernel's nct6683 driver shows its fans read-only; for control install the out-of-tree nct6687d driver"
+  if printf '%s\n' "$CHIPS" | grep -qx nct6687 && [ ! -d /sys/module/nct6687 ]; then
+    warn "nct6687 (Nuvoton NCT6687D, common on MSI boards): the kernel's nct6683 driver shows its fans read-only. For control: sudo thermalhub-setup --fan-driver=nct6687d"
   fi
 elif dmesg 2>/dev/null | grep -qiE "(nct6775|it87|nct6683).*(ACPI|resource|busy)|ACPI.*conflict.*(0x2e|0x4e|0x290|0x295)"; then
   if [ "$ACPI_LAX" = 1 ]; then
@@ -256,7 +338,11 @@ elif dmesg 2>/dev/null | grep -qiE "(nct6775|it87|nct6683).*(ACPI|resource|busy)
 elif [ "$POSTINST" = 1 ]; then
   warn "no motherboard fan controls found yet — run: sudo thermalhub-setup (it can also run sensors-detect)"
 else
-  warn "no motherboard fan controls found (the board may need a newer kernel, or an out-of-tree driver: it87 for newer ITE chips, nct6687d for MSI boards with an NCT6687D)"
+  if printf '%s\n' "${OUT:-}" | grep -q 'ITE IT8'; then
+    warn "an ITE fan controller was found but no kernel driver supports it. For control: sudo thermalhub-setup --fan-driver=it87"
+  else
+    warn "no motherboard fan controls found (the board may need a newer kernel, or an out-of-tree driver: sudo thermalhub-setup --fan-driver=it87 for newer ITE chips, --fan-driver=nct6687d for MSI boards with an NCT6687D)"
+  fi
 fi
 
 # --------------------------------------------------------------------------- udev rules + permissions

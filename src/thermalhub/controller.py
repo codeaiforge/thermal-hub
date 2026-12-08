@@ -1347,6 +1347,15 @@ class Controller:
                 )
             elif perm:
                 add("mobo", "warn", f"{len(perm)} fan header(s) not writable", "Permissions are missing.", SETUP)
+            elif any(c.chip == "nct6687" for c in case if not c.writable) and not os.path.isdir("/sys/module/nct6687"):
+                add(
+                    "mobo",
+                    "info",
+                    "Motherboard fans are read-only (Nuvoton NCT6687D)",
+                    "The kernel's nct6683 driver can only read this chip. Setup can build the out-of-tree "
+                    "nct6687d driver; read the warning it shows first.",
+                    "sudo thermalhub-setup --fan-driver=nct6687d",
+                )
             else:
                 ro = [c for c in case if not c.writable]
                 add(
