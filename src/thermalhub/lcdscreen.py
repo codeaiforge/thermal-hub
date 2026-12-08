@@ -33,14 +33,14 @@ def render(values, size):
     im = Image.new("RGB", size, (0, 0, 0))
     d = ImageDraw.Draw(im)
     n = len(values)
-    top, row = h * 0.17, h * 0.66 / n  # rows stay inside the round screen
+    top, row = h * 0.1, h * 0.8 / n  # rows fill the round screen, narrower rows near its edge
     for i, (label, t) in enumerate(values):
         cy = top + row * (i + 0.5)
-        big = ImageFont.load_default(size=max(10, int(row * (0.62 if n == 1 else 0.52))))
-        small = ImageFont.load_default(size=max(8, int(row * (0.16 if n == 1 else 0.22))))
+        big = ImageFont.load_default(size=max(10, int(row * (0.62 if n == 1 else 0.68))))
+        small = ImageFont.load_default(size=max(8, int(row * (0.13 if n == 1 else 0.25))))
         text = "--" if t is None else f"{t:.0f}°"
-        d.text((w / 2, cy + row * 0.12), text, font=big, fill=colour(t), anchor="mm")
-        d.text((w / 2, cy - row * (0.36 if n == 1 else 0.33)), label, font=small, fill=GREY, anchor="mm")
+        d.text((w / 2, cy + row * 0.14), text, font=big, fill=colour(t), anchor="mm")
+        d.text((w / 2, cy - row * (0.36 if n == 1 else 0.36)), label, font=small, fill=GREY, anchor="mm")
     return im
 
 
@@ -57,15 +57,15 @@ def gauge(label, t, lo, hi, size):
     w, h = size
     im = Image.new("RGB", size, (0, 0, 0))
     d = ImageDraw.Draw(im)
-    m, width = w * 0.14, max(6, int(w * 0.07))
+    m, width = w * 0.04, max(8, int(w * 0.1))
     box = (m, m, w - m, h - m)
     d.arc(box, 135, 405, fill=(45, 50, 60), width=width)
     if t is not None:
         f = min(1.0, max(0.0, (t - lo) / (hi - lo)))
         if f > 0:
             d.arc(box, 135, 135 + 270 * f, fill=colour(t), width=width)
-    d.text((w / 2, h * 0.5), _temp(t), font=_font(h * 0.24), fill=colour(t), anchor="mm")
-    d.text((w / 2, h * 0.7), label, font=_font(h * 0.08), fill=GREY, anchor="mm")
+    d.text((w / 2, h * 0.5), _temp(t), font=_font(h * 0.32), fill=colour(t), anchor="mm")
+    d.text((w / 2, h * 0.75), label, font=_font(h * 0.1), fill=GREY, anchor="mm")
     return im
 
 
@@ -74,8 +74,8 @@ def load(rows, size):
     w, h = size
     im = Image.new("RGB", size, (0, 0, 0))
     d = ImageDraw.Draw(im)
-    top, row = h * 0.2, h * 0.6 / len(rows)
-    x0, x1 = w * 0.17, w * 0.83
+    top, row = h * 0.12, h * 0.76 / len(rows)
+    x0, x1 = w * 0.1, w * 0.9
     for i, (label, pct, t) in enumerate(rows):
         cy = top + row * (i + 0.5)
         d.text((x0, cy - row * 0.2), label, font=_font(row * 0.24), fill=GREY, anchor="lm")
@@ -99,10 +99,11 @@ def history(label, t, points, minutes, size):
     w, h = size
     im = Image.new("RGB", size, (0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.text((w / 2, h * 0.17), label, font=_font(h * 0.075), fill=GREY, anchor="mm")
-    d.text((w / 2, h * 0.3), _temp(t), font=_font(h * 0.17), fill=colour(t), anchor="mm")
+    d.text((w / 2, h * 0.12), label, font=_font(h * 0.08), fill=GREY, anchor="mm")
+    d.text((w / 2, h * 0.26), _temp(t), font=_font(h * 0.2), fill=colour(t), anchor="mm")
     vals = [p for p in points if p is not None]
-    x0, x1, y0, y1 = w * 0.14, w * 0.86, h * 0.47, h * 0.72
+    x0, x1, y0, y1 = w * 0.1, w * 0.9, h * 0.44, h * 0.76
+    lw = max(3, w // 60)
     d.line((x0, y1, x1, y1), fill=(45, 50, 60), width=1)
     if len(vals) >= 2:
         lo, hi = min(vals), max(vals)
@@ -112,16 +113,16 @@ def history(label, t, points, minutes, size):
         for i, p in enumerate(points):
             if p is None:
                 if len(line) > 1:
-                    d.line(line, fill=colour(t), width=3, joint="curve")
+                    d.line(line, fill=colour(t), width=lw, joint="curve")
                 line = []
                 continue
             line.append((x0 + (x1 - x0) * i / max(1, n - 1), y1 - (y1 - y0) * (p - lo) / (hi - lo)))
         if len(line) > 1:
-            d.line(line, fill=colour(t), width=3, joint="curve")
-        small = _font(h * 0.06)
+            d.line(line, fill=colour(t), width=lw, joint="curve")
+        small = _font(h * 0.07)
         d.text((x0, y0 - h * 0.06), f"{hi:.0f}°", font=small, fill=GREY, anchor="lm")
-        d.text((x0, y1 + h * 0.05), f"{lo:.0f}°", font=small, fill=GREY, anchor="lm")
+        d.text((w * 0.16, y1 + h * 0.06), f"{lo:.0f}°", font=small, fill=GREY, anchor="lm")
     else:
-        d.text((w / 2, (y0 + y1) / 2), "collecting…", font=_font(h * 0.06), fill=GREY, anchor="mm")
-    d.text((x1, y1 + h * 0.05), f"{minutes} min", font=_font(h * 0.06), fill=GREY, anchor="rm")
+        d.text((w / 2, (y0 + y1) / 2), "collecting…", font=_font(h * 0.07), fill=GREY, anchor="mm")
+    d.text((w * 0.84, y1 + h * 0.06), f"{minutes} min", font=_font(h * 0.07), fill=GREY, anchor="rm")
     return im

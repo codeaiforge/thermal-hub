@@ -25,6 +25,7 @@ All notable changes to ThermalHub are documented here. The format follows
   it clears. Off by default; a Test button shows it for 10 s (#24).
 - Three new pump-screen pages for the sensor carousel: a **gauge**, **CPU and GPU load** bars
   next to their temperatures, and a **history line** of the last 10, 30 or 60 minutes (#27).
+- Pump-screen sensor pages now fill the round screen: bigger numbers, a gauge to the rim (#27).
 
 ### Fixed
 
