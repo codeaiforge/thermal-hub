@@ -429,7 +429,7 @@ const demo = (() => {
     else if (path === "/api/schedule") st.schedule = body.rules;
     else if (path === "/api/presets/apply") {}
     else if (path.startsWith("/api/presets/")) delete st.presets[decodeURIComponent(path.slice(13))];
-    else if (path === "/api/settings" && opts.method === "GET") return { values: clone(st.cfg), defaults: clone(st.cfgBase), overridden: [], meta: { version: "0.4.1", bind: "0.0.0.0", port: 8420, config_file: "/etc/thermalhub/config.json", settings_file: "/var/lib/thermalhub/settings.json", cpu_chips: ["acpitz", "coretemp", "nct6798", "nvme"], cpu_sensor_now: "coretemp/Package id 0", running_as_root: false, tls: false, read_token: st.readToken || null }, setup: [
+    else if (path === "/api/settings" && opts.method === "GET") return { values: clone(st.cfg), defaults: clone(st.cfgBase), overridden: [], meta: { version: "0.5.0", bind: "0.0.0.0", port: 8420, config_file: "/etc/thermalhub/config.json", settings_file: "/var/lib/thermalhub/settings.json", cpu_chips: ["acpitz", "coretemp", "nct6798", "nvme"], cpu_sensor_now: "coretemp/Package id 0", running_as_root: false, tls: false, read_token: st.readToken || null }, setup: [
       { id: "coolers", status: "ok", title: "2 liquidctl device(s) connected", detail: "NZXT Kraken 2023, NZXT 2023 RGB Controller" },
       { id: "mobo", status: "ok", title: "3 motherboard fan header(s) controllable", detail: "1 header(s) have no manual mode on this board." },
       { id: "cpu", status: "ok", title: "CPU temperature: coretemp/Package id 0" },

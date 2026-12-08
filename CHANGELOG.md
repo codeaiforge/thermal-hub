@@ -6,6 +6,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-08
+
+Cooling insight and safety: each fan explains its speed, the lights and the pump screen show
+more, and a kernel safety net covers fans on the nct6687d driver.
+
 ### Added
 
 - Kernel safety net for fans on the out-of-tree nct6687d driver: ThermalHub renews the driver's
@@ -198,7 +203,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.2.0...v0.3.0
