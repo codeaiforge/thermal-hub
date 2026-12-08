@@ -12,6 +12,14 @@ class _Meta:
         self.vendor, self.location, self.serial = vendor, location, serial
 
 
+class Zone:
+    def __init__(self, dev, name):
+        self.dev, self.name = dev, name
+
+    def set_color(self, color):
+        LOG.append(("zone", self.dev, self.name, (color.red, color.green, color.blue)))
+
+
 class Device:
     def __init__(self, name, typ, vendor, location="", serial=""):
         self.name, self.type, self.metadata, self.active_mode = name, typ, _Meta(vendor, location, serial), 0
@@ -20,6 +28,10 @@ class Device:
             ModeData("Static", F.HAS_MODE_SPECIFIC_COLOR, 1, 1),
             ModeData("Breathing", F.HAS_SPEED | F.HAS_MODE_SPECIFIC_COLOR, 1, 2, 0, 4, 0),
             ModeData("Rainbow", F.HAS_SPEED, speed_min=0, speed_max=4, speed=0),
+            ModeData("Off", F(0)),
+        ]
+        self.zones = [
+            Zone(name, z) for z in (("Aura Mainboard", "Aura Addressable 1") if typ == DeviceType.MOTHERBOARD else ("DRAM",))
         ]
 
     def set_mode(self, mode):

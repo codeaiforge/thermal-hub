@@ -123,6 +123,7 @@ class OrgbBackend:
                         "type": getattr(d.type, "name", str(d.type)).replace("_", " ").title(),
                         "active": active,
                         "modes": modes,
+                        "zones": [z.name for z in getattr(d, "zones", None) or []],
                     }
                 )
         except Exception as e:
@@ -135,6 +136,11 @@ class OrgbBackend:
             if dev_id in (sid, f"{idx}:{d.name}"):
                 return d
         raise KeyError(f"OpenRGB device '{dev_id}' not found")
+
+    def solid_mode(self, dev_id):
+        """The mode that shows one steady colour: Direct (made for frequent updates) or Static."""
+        names = [m.name for m in self.find(dev_id).modes]
+        return next((n for n in ("Direct", "Static") if n in names), None)
 
     def apply(self, dev_id, cfg):
         RGB = self.lib.utils.RGBColor
@@ -156,3 +162,8 @@ class OrgbBackend:
         d.set_mode(m)
         if F.HAS_PER_LED_COLOR in m.flags and colors:
             d.set_color(colors[0])
+        zones = cfg.get("zones") or {}
+        if F.HAS_PER_LED_COLOR in m.flags and zones:
+            for z in getattr(d, "zones", None) or []:
+                if z.name in zones:
+                    z.set_color(RGB(*(int(zones[z.name][i : i + 2], 16) for i in (1, 3, 5))))

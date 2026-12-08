@@ -16,6 +16,7 @@ import urllib.request
 from .history import History, prometheus
 from .hwmon import HwmonBackend
 from .lc import LcBackend
+from .lighting import temp_hex
 from .nvidia import NvBackend
 from .orgb import OrgbBackend
 from .sysmon import SystemMonitor, find_cpu_sensor
@@ -109,6 +110,7 @@ class Controller:
         self.lcd_frames = {}  # device key -> frames sent, so the dashboard knows to refresh its preview
         self.lcd_shown = {}  # device key -> (page, values) last drawn, to send only on a change
         self.lcd_sent_at = {}  # device key -> monotonic time of the last sensor frame
+        self.light_sent = {}  # temperature-colour target -> last colour sent
         self.sleep = time.sleep  # tests replace it
         self.mqtt = None
         self.power_profile = None
@@ -376,8 +378,9 @@ class Controller:
             self.lc.connect(self.find_devices)
             for dev in self.lc.devices.values():
                 self._apply_saved(dev.channels)
+                self.light_sent.clear()  # the loop re-sends temperature colours
                 for ch, cfg in self.state["color"].get(dev.key, {}).items():
-                    if ch in dev.color_channels:
+                    if ch in dev.color_channels and cfg.get("mode") != "temperature":
                         try:
                             self.lc.set_color(dev, ch, cfg)
                         except Exception as e:
@@ -403,7 +406,10 @@ class Controller:
 
     def _apply_openrgb(self):
         self._rekey_openrgb()
+        self.light_sent = {k: v for k, v in self.light_sent.items() if not k.startswith("orgb:")}
         for dev_id, cfg in self.state["openrgb"].items():
+            if cfg.get("mode") == "temperature":
+                continue  # the loop sends it
             try:
                 self.orgb.apply(dev_id, cfg)
             except KeyError:
@@ -443,27 +449,135 @@ class Controller:
             ch, mode = body.get("channel"), body.get("mode")
             if ch not in dev.color_channels:
                 raise ApiError(f"{dev.key} has no lighting channel '{ch}'")
-            if mode not in dev.color_modes:
-                raise ApiError(f"unsupported mode '{mode}'")
-            colors = body.get("colors") or []
-            if not all(_hex_ok(c) for c in colors):
-                raise ApiError("colors must be #rrggbb strings")
-            mn, mx = dev.color_modes[mode]
-            if len(colors) < mn:
-                raise ApiError(f"mode '{mode}' needs at least {mn} color(s)")
-            speed = body.get("speed", "normal")
-            direction = body.get("direction", "forward")
-            if speed not in SPEEDS or direction not in ("forward", "backward"):
-                raise ApiError("bad speed or direction")
-            cfg = {"mode": mode, "colors": colors[:mx] if mx else [], "speed": speed, "direction": direction}
-            self.lc.set_color(dev, ch, cfg)
+            if mode == "temperature" and "fixed" in dev.color_modes:
+                cfg = self._check_temp(body)
+            else:
+                if mode not in dev.color_modes:
+                    raise ApiError(f"unsupported mode '{mode}'")
+                colors = body.get("colors") or []
+                if not all(_hex_ok(c) for c in colors):
+                    raise ApiError("colors must be #rrggbb strings")
+                mn, mx = dev.color_modes[mode]
+                if len(colors) < mn:
+                    raise ApiError(f"mode '{mode}' needs at least {mn} color(s)")
+                speed = body.get("speed", "normal")
+                direction = body.get("direction", "forward")
+                if speed not in SPEEDS or direction not in ("forward", "backward"):
+                    raise ApiError("bad speed or direction")
+                cfg = {"mode": mode, "colors": colors[:mx] if mx else [], "speed": speed, "direction": direction}
+                self.lc.set_color(dev, ch, cfg)
             chans = self.state["color"].setdefault(dev.key, {})
             if ch == "sync":
                 chans.clear()
             chans.pop(ch, None)
             chans[ch] = cfg
             self.save()
+            self.light_sent.pop(f"lc:{dev.key}:{ch}", None)
+            self._run_lighting()
             return cfg
+
+    def _check_temp(self, body):
+        """Temperature colour: {"source", "colors": 2-3 #rrggbb, "range": [low, high] °C}."""
+        src = body.get("source")
+        if src not in {s["id"] for s in self.sources()}:
+            raise ApiError(f"unknown sensor '{src}'")
+        colors = body.get("colors") or []
+        if not 2 <= len(colors) <= 3 or not all(_hex_ok(c) for c in colors):
+            raise ApiError("temperature colours need 2 or 3 #rrggbb colours")
+        try:
+            lo, hi = (int(v) for v in body.get("range") or [])
+        except (TypeError, ValueError):
+            raise ApiError("range must be [low, high] in °C") from None
+        if not 0 <= lo < hi <= 120:
+            raise ApiError("range must be low < high, within 0-120 °C")
+        return {"mode": "temperature", "source": src, "colors": colors, "range": [lo, hi]}
+
+    def _run_lighting(self):
+        """Temperature colours: send each target the colour for its sensor's reading when it changes."""
+        for dev in self.lc.devices.values():
+            for ch, cfg in self.state["color"].get(dev.key, {}).items():
+                if cfg.get("mode") == "temperature" and ch in dev.color_channels:
+                    self._send_temp(
+                        f"lc:{dev.key}:{ch}",
+                        cfg,
+                        lambda h, d=dev, c=ch: self.lc.set_color(d, c, {"mode": "fixed", "colors": [h]}),
+                    )
+        if self.orgb.connected:
+            for dev_id, cfg in self.state["openrgb"].items():
+                if cfg.get("mode") == "temperature":
+                    self._send_temp(
+                        f"orgb:{dev_id}",
+                        cfg,
+                        lambda h, d=dev_id: self.orgb.apply(d, {"mode": self.orgb.solid_mode(d), "colors": [h]}),
+                    )
+
+    def _send_temp(self, key, cfg, send):
+        t = self.src_values.get(cfg["source"])
+        if t is None:
+            return  # keep the last colour until the sensor is back
+        h = temp_hex(cfg, round(t))  # whole degrees: no resend for sensor noise
+        if self.light_sent.get(key) == h:
+            return
+        try:
+            send(h)
+            self.light_sent[key] = h
+        except KeyError:
+            pass  # OpenRGB device not present right now
+        except OSError as e:
+            if key.startswith("orgb:"):
+                self.orgb.drop(e)
+            else:
+                log.warning("%s: temperature colour: %s", key, e)
+        except Exception as e:
+            log.warning("%s: temperature colour: %s", key, e)
+
+    def sync_lighting(self, body):
+        """One setting on every NZXT and OpenRGB lighting device:
+        {"mode": "static" | "off" | "temperature", "colors", "source", "range"}. Each device keeps it as
+        its own setting, so a device changed afterwards simply overrides it."""
+        mode = body.get("mode")
+        if mode not in ("static", "off", "temperature"):
+            raise ApiError("mode must be static, off or temperature")
+        colors = body.get("colors") or []
+        if mode == "static" and not (colors and _hex_ok(colors[0])):
+            raise ApiError("static needs a #rrggbb colour")
+        if mode == "temperature":
+            self._check_temp(body)  # refuse before touching any device
+        colors = {"static": colors[:1], "off": []}.get(mode, colors)
+        done, errors = set(), []
+
+        def run(key, name, fn, b):
+            try:
+                fn(b)
+                done.add(key)
+            except Exception as e:
+                errors.append(f"{name}: {e}")
+
+        with self.lock:
+            for dev in self.lc.devices.values():
+                for ch in ["sync"] if "sync" in dev.color_channels else dev.color_channels:
+                    lm = {"static": "fixed"}.get(mode, mode)
+                    run(
+                        dev.key,
+                        dev.name,
+                        self.set_color,
+                        {**body, "device": dev.key, "channel": ch, "mode": lm, "colors": colors},
+                    )
+            if self.orgb.connected:
+                for d in self.orgb.describe()["devices"]:
+                    names = [m["name"] for m in d["modes"]]
+                    solid = self.orgb.solid_mode(d["id"])
+                    if mode == "temperature":
+                        b = {**body, "mode": "temperature"}
+                    elif mode == "off" and "Off" in names:
+                        b = {"mode": "Off", "colors": []}
+                    elif solid:
+                        b = {"mode": solid, "colors": colors or ["#000000"]}
+                    else:
+                        errors.append(f"{d['name']}: no steady-colour mode")
+                        continue
+                    run(d["id"], d["name"], self.set_openrgb, {**b, "device": d["id"]})
+        return {"devices": len(done), "errors": errors}
 
     def set_lcd(self, body):
         with self.lock:
@@ -641,22 +755,35 @@ class Controller:
             if not self.orgb.connected:
                 raise ApiError("OpenRGB is not connected", 409)
             dev_id = body.get("device")
-            colors = body.get("colors") or []
-            if not all(_hex_ok(c) for c in colors):
-                raise ApiError("colors must be #rrggbb strings")
-            speed = body.get("speed")
-            if speed is not None and not 0 <= float(speed) <= 100:
-                raise ApiError("speed must be 0-100")
-            cfg = {"mode": str(body.get("mode")), "colors": colors[:16], "speed": speed}
             try:
-                self.orgb.apply(dev_id, cfg)
+                if body.get("mode") == "temperature":
+                    if not self.orgb.solid_mode(dev_id):
+                        raise ValueError("this device has no steady-colour mode")
+                    cfg = self._check_temp(body)
+                else:
+                    colors = body.get("colors") or []
+                    if not all(_hex_ok(c) for c in colors):
+                        raise ApiError("colors must be #rrggbb strings")
+                    speed = body.get("speed")
+                    if speed is not None and not 0 <= float(speed) <= 100:
+                        raise ApiError("speed must be 0-100")
+                    zones = body.get("zones") or {}
+                    if not isinstance(zones, dict) or len(zones) > 64 or not all(_hex_ok(c) for c in zones.values()):
+                        raise ApiError("zones must map zone names to #rrggbb colours")
+                    cfg = {"mode": str(body.get("mode")), "colors": colors[:16], "speed": speed}
+                    if zones:
+                        cfg["zones"] = {str(k)[:64]: v for k, v in zones.items()}
+                    self.orgb.apply(dev_id, cfg)
             except (KeyError, ValueError) as e:
                 raise ApiError(str(e.args[0]) if e.args else str(e)) from None
             except OSError as e:
                 self.orgb.drop(e)
                 raise ApiError(f"OpenRGB connection lost: {e}", 502) from e
-            self.state["openrgb"][self.orgb.current_id(dev_id) or dev_id] = cfg
+            sid = self.orgb.current_id(dev_id) or dev_id
+            self.state["openrgb"][sid] = cfg
             self.save()
+            self.light_sent.pop(f"orgb:{sid}", None)
+            self._run_lighting()
             return cfg
 
     def save_preset(self, body):
@@ -688,8 +815,11 @@ class Controller:
                         self._apply(ch, self.validate(ch, cfg, strict=False))
                     except Exception as e:
                         errors.append(f"{ch.label}: {e}")
+            self.light_sent.clear()  # the loop re-sends temperature colours
             for dev in self.lc.devices.values():
                 for ch, cfg in self.state["color"].get(dev.key, {}).items():
+                    if cfg.get("mode") == "temperature":
+                        continue
                     try:
                         self.lc.set_color(dev, ch, cfg)
                     except Exception as e:
@@ -1018,6 +1148,7 @@ class Controller:
                 self._check_stalls()
                 self._record()
                 self._run_schedule()
+                self._run_lighting()
                 for dev in self.lc.devices.values():
                     if dev.lcd and self.state["lcd"].get(dev.key, {}).get("screen") == "sensors":
                         try:

@@ -48,7 +48,9 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
   NVMe, motherboard) or the hottest or average of two, with optional hysteresis and response
   time. Supported coolers also offer an *In-cooler curve* stored in the device.
 - **Lighting.** Effects, colours, speed and direction on liquidctl RGB controllers, and
-  motherboard, RAM, GPU and peripheral RGB through [OpenRGB](https://openrgb.org).
+  motherboard, RAM, GPU and peripheral RGB through [OpenRGB](https://openrgb.org), with a colour
+  per zone. **All lighting** sets every device at once, and *Temperature* colours follow a sensor
+  from cool to hot.
 - **Kraken LCD.** Your own picture, sensor screens (one to three temperatures, or a carousel of pages), or the coolant screen; a live preview, brightness, rotation and tilt.
 - **Dashboard.** Installable web app (PWA) for desktop and phone with live temperatures and
   history, a system panel (per-core CPU load, memory, network, disk, all sensors), presets and a

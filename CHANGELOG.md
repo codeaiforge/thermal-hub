@@ -16,6 +16,11 @@ All notable changes to ThermalHub are documented here. The format follows
   cooler's own coolant screen comes back instead of numbers that no longer update.
 - A preview of the pump screen on its card: the last frame sent, in a circle like the screen. Verified on a Kraken
   2023 with firmware 2.0.0, which the docs wrongly listed as unable to show static images (#18).
+- **All lighting**: one colour, temperature colours or off on every NZXT and OpenRGB device at
+  once; a device changed afterwards keeps its own setting (#19).
+- *Temperature* lighting: a sensor and two or three colours from cool to hot over a range, on
+  liquidctl channels and OpenRGB devices (#19).
+- OpenRGB zones: a colour per zone on per-LED modes such as Direct (#19).
 
 ## [0.3.0] — 2026-12-07
 

@@ -65,6 +65,7 @@ sequenceDiagram
     L->>L: every 10 s: history sample, MQTT state
     L->>L: preset rules: time reached or power profile changed
     L->>D: sensor screen: send a new frame if the page or a value changed
+    L->>D: temperature colours: send a colour when the sensor's colour changed
     L->>D: connect OpenRGB if needed, apply saved lighting
   end
 ```

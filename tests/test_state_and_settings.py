@@ -314,3 +314,55 @@ def test_lcd_sensor_screens_carousel_and_release(make_controller):
     liquidctl.CALLS.clear()
     ctl.release(clean=True)  # numbers that stop updating would mislead
     assert ("screen", "liquid", None) in liquidctl.CALLS
+
+
+def test_temperature_colours_sync_all_and_zones(make_controller):
+    import liquidctl
+    import openrgb
+
+    ctl = make_controller()
+    ctl.orgb.ensure()
+    rgb = next(d for d in ctl.lc.devices.values() if "sync" in d.color_channels)
+    temp = {"source": "cpu", "colors": ["#0000ff", "#ff0000"], "range": [40, 80]}
+    with pytest.raises(ApiError, match="unknown sensor"):
+        ctl.set_color({"device": rgb.key, "channel": "sync", "mode": "temperature", **temp, "source": "nope"})
+    with pytest.raises(ApiError, match="range"):
+        ctl.set_color({"device": rgb.key, "channel": "sync", "mode": "temperature", **temp, "range": [80, 40]})
+
+    liquidctl.CALLS.clear()
+    ctl.src_values["cpu"] = 60
+    ctl.set_color({"device": rgb.key, "channel": "sync", "mode": "temperature", **temp})
+    assert liquidctl.CALLS == [("color", "sync", "fixed", [[128, 0, 128]], "normal", "forward")]  # sent at once
+    ctl._run_lighting()
+    ctl.src_values["cpu"] = 60.3  # same whole degree: nothing sent
+    ctl._run_lighting()
+    assert len(liquidctl.CALLS) == 1
+    ctl.src_values["cpu"] = 90
+    ctl._run_lighting()
+    assert liquidctl.CALLS[-1][3] == [[255, 0, 0]]
+
+    # Sync all: every NZXT channel and every OpenRGB device, each keeping it as its own setting.
+    openrgb.LOG.clear()
+    r = ctl.sync_lighting({"mode": "static", "colors": ["#00ff00"]})
+    assert r == {"devices": 5, "errors": []}
+    assert ctl.state["color"][rgb.key] == {
+        "sync": {"mode": "fixed", "colors": ["#00ff00"], "speed": "normal", "direction": "forward"}
+    }
+    assert ("mode", "Kingston Fury DDR4", "Direct", [], None) in openrgb.LOG
+    ctl.sync_lighting({"mode": "off"})
+    assert openrgb.LOG[-1][2] == "Off"
+    openrgb.LOG.clear()
+    ctl.sync_lighting({"mode": "temperature", **temp})
+    assert {c["mode"] for c in ctl.state["openrgb"].values()} == {"temperature"}
+    assert ("color", "Kingston Fury DDR4", (255, 0, 0)) in openrgb.LOG  # the CPU is at 90 °C
+    ctl._apply_openrgb()  # a reconnect leaves temperature colours to the loop, which sends again
+    assert ctl.orgb.connected
+
+    # Zones: a colour each, on a per-LED mode.
+    mb = "ASUS ROG STRIX Z490-E@A0202105210B"
+    assert ctl.orgb.describe()["devices"][0]["zones"] == ["Aura Mainboard", "Aura Addressable 1"]
+    openrgb.LOG.clear()
+    ctl.set_openrgb({"device": mb, "mode": "Direct", "colors": ["#ffffff"], "zones": {"Aura Addressable 1": "#ff8000"}})
+    assert ("zone", "ASUS ROG STRIX Z490-E", "Aura Addressable 1", (255, 128, 0)) in openrgb.LOG
+    with pytest.raises(ApiError, match="zones"):
+        ctl.set_openrgb({"device": mb, "mode": "Direct", "colors": [], "zones": {"x": "red"}})

@@ -106,6 +106,7 @@ def make_handler(ctl, cfg):
                         "/api/color": ctl.set_color,
                         "/api/lcd": ctl.set_lcd,
                         "/api/openrgb": ctl.set_openrgb,
+                        "/api/lighting/sync": ctl.sync_lighting,
                         "/api/presets": ctl.save_preset,
                         "/api/presets/apply": ctl.apply_preset,
                         "/api/schedule": ctl.set_schedule,

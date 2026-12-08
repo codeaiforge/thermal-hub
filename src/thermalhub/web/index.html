@@ -93,6 +93,8 @@ input[type=text],input[type=password],input[type=number],input[type=time]{color-
 .colors{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .colors input[type=color]{width:40px;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:2px;cursor:pointer}
 .swatches{display:flex;gap:6px;flex-wrap:wrap}
+.inl{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px}
+.inl input{flex:none;width:4.5em}
 .swatches button{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);cursor:pointer}
 .chart{width:100%;height:140px;display:block}
 .legend{display:flex;gap:14px;color:var(--muted);font-size:12px;margin-bottom:6px}
@@ -371,8 +373,8 @@ const demo = (() => {
       ],
       failed: [], nvidia: null,
       openrgb: { enabled: true, connected: true, error: null, devices: [
-        { id: "0:ASUS ROG STRIX Z490-E GAMING", name: "ASUS ROG STRIX Z490-E GAMING", type: "Motherboard", active: st.orgbActive["0:ASUS ROG STRIX Z490-E GAMING"], modes: orgbModes },
-        { id: "1:Kingston Fury DDR4", name: "Kingston Fury DDR4", type: "Dram", active: st.orgbActive["1:Kingston Fury DDR4"], modes: orgbModes },
+        { id: "0:ASUS ROG STRIX Z490-E GAMING", name: "ASUS ROG STRIX Z490-E GAMING", type: "Motherboard", active: st.orgbActive["0:ASUS ROG STRIX Z490-E GAMING"], modes: orgbModes, zones: ["Aura Mainboard", "Aura Addressable 1"] },
+        { id: "1:Kingston Fury DDR4", name: "Kingston Fury DDR4", type: "Dram", active: st.orgbActive["1:Kingston Fury DDR4"], modes: orgbModes, zones: ["DRAM"] },
       ] },
       settings: { color: st.settings.color, lcd: st.settings.lcd, openrgb: st.settings.openrgb },
       presets: Object.keys(st.presets).sort(),
@@ -398,7 +400,8 @@ const demo = (() => {
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
     else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else if (body.action === "sensors") Object.assign(l, { screen: "sensors", sensors: body.value }); else l[body.action] = body.value; }
-    else if (path === "/api/openrgb") { st.settings.openrgb[body.device] = { mode: body.mode, colors: body.colors, speed: body.speed }; st.orgbActive[body.device] = body.mode; }
+    else if (path === "/api/openrgb") { const { device, ...cfg } = body; st.settings.openrgb[device] = cfg; st.orgbActive[device] = body.mode === "temperature" ? "Direct" : body.mode; }
+    else if (path === "/api/lighting/sync") { st.rev++; return { ok: true, result: { devices: 3, errors: [] } }; }
     else if (path === "/api/presets") st.presets[body.name] = {};
     else if (path === "/api/schedule") st.schedule = body.rules;
     else if (path === "/api/presets/apply") {}
@@ -850,14 +853,19 @@ function openrgbCard() {
   if (!o.devices.some(d => d.id === e.dev)) e.dev = o.devices[0].id;
   const dev = o.devices.find(d => d.id === e.dev);
   const saved = S.settings.openrgb?.[dev.id] || {};
-  const pe = e.per[dev.id] ||= { mode: saved.mode || dev.active || dev.modes[0]?.name, colors: saved.colors?.length ? [...saved.colors] : ["#8b7bff"], speed: saved.speed ?? 50 };
-  const mode = dev.modes.find(m => m.name === pe.mode) || dev.modes[0];
+  const pe = e.per[dev.id] ||= { mode: saved.mode || dev.active || dev.modes[0]?.name, colors: saved.mode !== "temperature" && saved.colors?.length ? [...saved.colors] : ["#8b7bff"], speed: saved.speed ?? 50, zones: { ...saved.zones }, t: tempOf(saved) };
+  const solid = dev.modes.some(m => m.name === "Direct" || m.name === "Static");
+  const isT = pe.mode === "temperature" && solid;
+  const mode = isT ? { name: "temperature" } : dev.modes.find(m => m.name === pe.mode) || dev.modes[0];
   const rerender = () => card.replaceWith(openrgbCard());
-  const ncol = mode.mode_colors ? Math.min(8, Math.max(mode.colors_min || 1, Math.min(pe.colors.length, mode.colors_max || 1))) : (mode.per_led ? 1 : 0);
+  const zones = !isT && mode.per_led && dev.zones?.length > 1 ? dev.zones : [];
+  const ncol = isT ? 0 : mode.mode_colors ? Math.min(8, Math.max(mode.colors_min || 1, Math.min(pe.colors.length, mode.colors_max || 1))) : (mode.per_led ? 1 : 0);
   while (pe.colors.length < ncol) pe.colors.push(SWATCHES[pe.colors.length % SWATCHES.length]);
   card.append(el("p", { class: "desc" }, `${o.devices.length} device${o.devices.length > 1 ? "s" : ""} via OpenRGB.`),
     el("div", { class: "row" }, el("label", {}, "Device"), el("select", { onchange: ev => { e.dev = ev.target.value; rerender(); } }, o.devices.map(d => el("option", { value: d.id, selected: d.id === e.dev }, `${d.name} (${d.type})`)))),
-    el("div", { class: "row" }, el("label", {}, "Mode"), el("select", { onchange: ev => { pe.mode = ev.target.value; rerender(); } }, dev.modes.map(m => el("option", { value: m.name, selected: m.name === mode.name }, m.name)))));
+    el("div", { class: "row" }, el("label", {}, "Mode"), el("select", { onchange: ev => { pe.mode = ev.target.value; rerender(); } }, dev.modes.map(m => el("option", { value: m.name, selected: m.name === mode.name }, m.name)),
+      solid ? el("option", { value: "temperature", selected: isT }, "Temperature") : null)));
+  if (isT) card.append(...tempRows(pe.t, rerender));
   if (ncol) {
     const canAdd = mode.mode_colors && pe.colors.length < Math.min(8, mode.colors_max || 1);
     card.append(el("div", { class: "row" }, el("label", {}, ncol > 1 ? "Colors" : "Color"), el("div", { class: "colors" },
@@ -866,18 +874,65 @@ function openrgbCard() {
       ncol > Math.max(1, mode.colors_min || 1) ? el("button", { class: "btn sm", onclick: () => { pe.colors.splice(ncol - 1); rerender(); } }, "−") : null)),
       el("div", { class: "row" }, el("label", {}, ""), el("div", { class: "swatches" }, SWATCHES.map(s => el("button", { style: `background:${s}`, title: s, onclick: () => { pe.colors[0] = s; rerender(); } })))));
   }
+  if (zones.length) card.append(el("p", { class: "hint" }, "Zones you leave alone follow Color."),
+    ...zones.map(z => el("div", { class: "row" }, el("label", {}, z), el("div", { class: "colors" },
+      el("input", { type: "color", "aria-label": `${z} colour`, value: pe.zones[z] || pe.colors[0], oninput: ev => { pe.zones[z] = ev.target.value; } })))));
   if (mode.has_speed) {
     const num = el("span", { class: "num" }, pe.speed + "%");
     card.append(el("div", { class: "row" }, el("label", {}, "Speed"), el("input", { type: "range", min: 0, max: 100, value: pe.speed, oninput: ev => { pe.speed = +ev.target.value; num.textContent = pe.speed + "%"; } }), num));
   }
   card.append(el("div", { class: "actions" }, el("span", { class: "note" }, dev.active ? `Now: ${dev.active}` : ""),
-    el("button", { class: "btn primary", onclick: ev => apply("/api/openrgb", { device: dev.id, mode: mode.name, colors: pe.colors.slice(0, ncol), speed: mode.has_speed ? pe.speed : null }, `${dev.name}: ${mode.name}`, ev.target) }, "Apply")));
+    el("button", { class: "btn primary", onclick: ev => apply("/api/openrgb", isT ? { device: dev.id, mode: "temperature", ...pe.t }
+      : { device: dev.id, mode: mode.name, colors: pe.colors.slice(0, ncol), speed: mode.has_speed ? pe.speed : null, zones: zones.length ? Object.fromEntries(zones.filter(z => pe.zones[z]).map(z => [z, pe.zones[z]])) : undefined },
+      `${dev.name}: ${isT ? "temperature colours" : mode.name}`, ev.target) }, "Apply")));
   return card;
 }
 
 /* ------------------------------------------------------------------ lighting & screen */
 const SWATCHES = ["#ffffff", "#ff2d2d", "#ff8a3d", "#ffd23f", "#3ddc97", "#3fb8e8", "#3a5bff", "#8b7bff", "#ff4fd8"];
 const ANIMATED = m => !["off", "fixed", "super-fixed"].includes(m);
+
+// Temperature colours: a sensor, 2-3 colours from cool to hot, spread over a range in °C.
+const tempOf = cfg => cfg?.mode === "temperature" ? { source: cfg.source, colors: [...cfg.colors], range: [...cfg.range] }
+  : { source: (S.sources || []).some(s => s.id === "cpu") ? "cpu" : S.sources?.[0]?.id, colors: ["#3fb8e8", "#ffd23f", "#ff2d2d"], range: [40, 80] };
+function tempRows(t, rerender) {
+  const deg = i => el("input", { type: "number", min: 0, max: 120, value: t.range[i], "aria-label": i ? "Hot at °C" : "Cool up to °C", onchange: ev => (t.range[i] = +ev.target.value) });
+  return [
+    el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => (t.source = ev.target.value) },
+      (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === t.source }, s.label)))),
+    el("div", { class: "row" }, el("label", {}, "Cool → hot"), el("div", { class: "colors" },
+      t.colors.map((c, i) => el("input", { type: "color", value: c, "aria-label": `Colour ${i + 1}`, oninput: ev => { t.colors[i] = ev.target.value; } })),
+      t.colors.length < 3 ? el("button", { class: "btn sm", onclick: () => { t.colors.splice(1, 0, "#ffd23f"); rerender(); } }, "+") : null,
+      t.colors.length > 2 ? el("button", { class: "btn sm", onclick: () => { t.colors.splice(1, 1); rerender(); } }, "−") : null)),
+    el("div", { class: "row" }, el("label", {}, "Range"), el("span", { class: "inl" }, "from", deg(0), "to", deg(1), "°C")),
+  ];
+}
+
+// One setting for every NZXT and OpenRGB device; each keeps it as its own, so a card below overrides it.
+function syncCard(n) {
+  const e = edits.sync ||= { mode: "static", color: "#8b7bff", t: tempOf() };
+  const card = el("div", { class: "card" });
+  const rerender = () => card.replaceWith(syncCard(n));
+  const go = async ev => {
+    const body = e.mode === "static" ? { mode: "static", colors: [e.color] } : e.mode === "temperature" ? { mode: "temperature", ...e.t } : { mode: "off" };
+    const b = ev.target; b.disabled = true;
+    try {
+      const r = (await api("/api/lighting/sync", "POST", body)).result;
+      toast(r.errors.length ? `${r.devices} set. ${r.errors.join("; ")}` : `${r.devices} lighting devices set`, r.errors.length > 0);
+      for (const k in edits) if (k.endsWith("/light") || k === "orgb") delete edits[k];
+      await poll(true);
+    } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+  };
+  card.append(el("h2", {}, "All lighting", el("span", { class: "tag" }, `${n} devices`)),
+    el("p", { class: "desc" }, "Sets every NZXT and OpenRGB device at once. Change one device below to override it."),
+    el("div", { class: "seg" }, Object.entries({ static: "Color", temperature: "Temperature", off: "Off" }).map(([m, l]) => el("button", { class: e.mode === m ? "on" : "", onclick: () => { e.mode = m; rerender(); } }, l))),
+    ...(e.mode === "static" ? [
+      el("div", { class: "row" }, el("label", {}, "Color"), el("div", { class: "colors" }, el("input", { type: "color", value: e.color, oninput: ev => (e.color = ev.target.value) }))),
+      el("div", { class: "row" }, el("label", {}, ""), el("div", { class: "swatches" }, SWATCHES.map(s => el("button", { style: `background:${s}`, title: s, onclick: () => { e.color = s; rerender(); } }))))]
+      : e.mode === "temperature" ? tempRows(e.t, rerender) : [el("p", { class: "hint" }, "Turns every light off.")]),
+    el("div", { class: "actions" }, el("button", { class: "btn primary", onclick: go }, "Apply to all")));
+  return card;
+}
 
 function lightCard(dev) {
   const id = dev.key + "/light";
@@ -887,12 +942,13 @@ function lightCard(dev) {
   const order = ["sync", ...chans.filter(c => c !== "sync")].filter(c => chans.includes(c));
   const e = edits[id] ||= (() => {
     const ch = lastCh || order[0], cfg = saved[ch] || {};
-    return { ch, mode: cfg.mode || "fixed", colors: cfg.colors?.length ? [...cfg.colors] : ["#8b7bff"], speed: cfg.speed || "normal", direction: cfg.direction || "forward" };
+    return { ch, mode: cfg.mode || "fixed", colors: cfg.mode !== "temperature" && cfg.colors?.length ? [...cfg.colors] : ["#8b7bff"], speed: cfg.speed || "normal", direction: cfg.direction || "forward", t: tempOf(cfg) };
   })();
   const card = el("div", { class: "card" });
   const rerender = () => card.replaceWith(lightCard(dev));
+  const isT = e.mode === "temperature";
   const [mn, mxRaw] = dev.color.modes[e.mode] || [1, 1];
-  const mx = Math.min(mxRaw, 8);
+  const mx = isT ? 0 : Math.min(mxRaw, 8);
   while (e.colors.length < Math.max(mn, mx ? 1 : 0)) e.colors.push(SWATCHES[e.colors.length % SWATCHES.length]);
   if (e.colors.length > mx) e.colors.length = mx;
   const label = c => c === "sync" ? "All" : c.replace(/^led/, "Ch ");
@@ -906,15 +962,17 @@ function lightCard(dev) {
     el("div", { class: "seg" }, order.map(c => el("button", { class: e.ch === c ? "on" : "", onclick: () => { e.ch = c; rerender(); } }, label(c)))),
     el("div", { class: "row" }, el("label", {}, "Effect"),
       el("select", { onchange: ev => { e.mode = ev.target.value; rerender(); } },
-        Object.keys(dev.color.modes).map(m => el("option", { value: m, selected: m === e.mode }, prettyMode(m))))),
+        Object.keys(dev.color.modes).map(m => el("option", { value: m, selected: m === e.mode }, prettyMode(m))),
+        dev.color.modes.fixed ? el("option", { value: "temperature", selected: isT }, "Temperature") : null)),
+    ...(isT ? tempRows(e.t, rerender) : []),
     mx ? el("div", { class: "row" }, el("label", {}, mx > 1 ? "Colors" : "Color"), colorRow) : null,
     mx ? el("div", { class: "row" }, el("label", {}, ""), el("div", { class: "swatches" }, SWATCHES.map(s => el("button", { style: `background:${s}`, title: s, onclick: () => { e.colors[0] = s; rerender(); } })))) : null,
-    ANIMATED(e.mode) ? el("div", { class: "row" }, el("label", {}, "Speed"),
+    !isT && ANIMATED(e.mode) ? el("div", { class: "row" }, el("label", {}, "Speed"),
       el("select", { onchange: ev => (e.speed = ev.target.value) }, ["slowest", "slower", "normal", "faster", "fastest"].map(s => el("option", { value: s, selected: s === e.speed }, cap(s)))),
       el("select", { onchange: ev => (e.direction = ev.target.value) }, ["forward", "backward"].map(s => el("option", { value: s, selected: s === e.direction }, cap(s))))) : null,
     el("div", { class: "actions" },
       el("button", { class: "btn", onclick: ev => apply("/api/color", { device: dev.key, channel: e.ch, mode: "off", colors: [] }, "Lights off", ev.target) }, "Off"),
-      el("button", { class: "btn primary", onclick: ev => { const p = { device: dev.key, channel: e.ch, mode: e.mode, colors: e.colors.slice(0, mx), speed: e.speed, direction: e.direction }; delete edits[id]; apply("/api/color", p, "Lighting updated", ev.target); } }, "Apply"))].filter(Boolean));
+      el("button", { class: "btn primary", onclick: ev => { const p = isT ? { device: dev.key, channel: e.ch, mode: "temperature", ...e.t } : { device: dev.key, channel: e.ch, mode: e.mode, colors: e.colors.slice(0, mx), speed: e.speed, direction: e.direction }; delete edits[id]; apply("/api/color", p, "Lighting updated", ev.target); } }, "Apply"))].filter(Boolean));
   return card;
 }
 
@@ -1022,6 +1080,8 @@ function renderControls() {
   const box = $("#controls"); box.replaceChildren();
   const chans = S.channels || [];
   for (const ch of chans.filter(c => c.backend === "liquidctl")) box.append(channelCard(ch));
+  const nLight = S.devices.filter(d => d.color?.channels?.length).length + (S.openrgb?.connected ? S.openrgb.devices.length : 0);
+  if (nLight > 1) box.append(syncCard(nLight));
   for (const dev of S.devices) {
     if (dev.color?.channels?.length) box.append(lightCard(dev));
     if (dev.lcd) box.append(lcdCard(dev));
