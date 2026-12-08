@@ -112,14 +112,25 @@ Ambient follows the screen. They work on devices that have a *Direct* mode.
    `flatpak override --user --socket=pulseaudio org.openrgb.OpenRGB`. This works on PipeWire
    systems too.
 3. **Give the devices to the plugin.** In ThermalHub, **Settings → OpenRGB → Hide**, add the
-   device's name as the Other RGB card shows it, for example `MS-7C75` for an MSI MPG Z490 Gaming Plus. ThermalHub then never writes to it:
-   not on reconnect, not from **All lighting**, not for temperature colours. The match is part
-   of the name or vendor, so `Kingston` hides every Kingston device. Leave a device visible in
-   one program only.
-4. **Run the effect.** Open OpenRGB normally. It connects to the server ThermalHub uses, so the
-   Effects tab sees the same devices. Choose an effect and the hidden devices, then start it.
-   Effects run while that OpenRGB window or its tray icon is open; `--startminimized` starts it in
-   the tray.
+   device's name as the Other RGB card shows it, for example `MS-7C75` for an MSI MPG Z490
+   Gaming Plus. ThermalHub then never writes to it: not on reconnect, not from **All
+   lighting**, not for temperature colours. The match is part of the name or vendor, so
+   `Kingston` hides every Kingston device. Leave a device visible in one program only.
+4. **Run the effect.** Open OpenRGB normally (`flatpak run org.openrgb.OpenRGB`). It connects to
+   the server ThermalHub uses, so the Effects tab sees the same devices. Add an effect, tick the
+   hidden devices (and their zones) in its device list, and start it. Effects run while that
+   OpenRGB window or its tray icon is open; `--startminimized` starts it in the tray.
+5. **Pick the audio device.** In the effect's settings choose *Monitor of* your speakers or
+   headphones, which is a copy of what is playing. A microphone hears the room, not the music.
+
+Which effect: **AudioSync** colours a whole device with the music and works on any of them.
+**AudioVisualizer** draws a spectrum picture and gives each LED the colour at its place in it;
+on a motherboard whose LEDs are single spots with nothing on its strip headers, they all landed
+in the dark background and stayed off. The effect's preview moving does not mean the LEDs are.
+
+Checked on an MSI MPG Z490 Gaming Plus with OpenRGB 1.1 and the Effects plugin 1.1 from Flathub,
+on PipeWire: AudioSync follows music from Spotify; AudioVisualizer left the board dark. Don't tick
+a Genesis Xenon 200 mouse: OpenRGB 1.1 crashes when it is written to.
 
 To give a device back to ThermalHub, stop the effect, remove the name from **Hide** and apply a
 setting from the **Other RGB** card.
