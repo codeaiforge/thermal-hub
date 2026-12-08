@@ -52,6 +52,9 @@ class OpenRGBClient:
             Device("NZXT Kraken 2023", DeviceType.MOTHERBOARD, "NZXT"),
         ]
 
+    def update(self):  # re-reads the server's device list; tests swap in what it should return
+        pass
+
     def disconnect(self):
         pass
 

@@ -13,6 +13,9 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Fixed
 
+- OpenRGB devices found after ThermalHub connected (OpenRGB detects for ~20 s after it starts, and
+  after a crash) never appeared, and Other RGB said it lists no devices. ThermalHub now refreshes
+  the device list every 10 s and applies saved lighting to devices that appear.
 - Calibration reads each step until the fan's speed settles (3–8 s) and keeps the median of the
   last three readings, so one jittery tachometer reading no longer makes the table go backwards.
 

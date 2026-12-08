@@ -101,6 +101,28 @@ def test_openrgb_hides_nzxt_and_applies(make_controller):
         ctl.set_openrgb({"device": "2:NZXT Kraken 2023", "mode": "Static", "colors": ["#ff0000"]})
 
 
+def test_openrgb_devices_found_after_connecting_get_their_settings(make_controller, monkeypatch):
+    import openrgb
+
+    from thermalhub import orgb
+
+    ctl = make_controller()
+    ctl.orgb.ensure()
+    later = ctl.orgb.client.devices
+    ctl.orgb.client.devices = []  # connected while OpenRGB was still detecting
+    ctl.state["openrgb"] = {"Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58": {"mode": "Static", "colors": ["#00ff00"]}}
+    clock = [1000.0]
+    monkeypatch.setattr(orgb.time, "monotonic", lambda: clock[0])
+    ctl.orgb.last_try = 0
+    ctl.orgb.client.update = lambda: setattr(ctl.orgb.client, "devices", later)  # detection done
+    openrgb.LOG.clear()
+    assert ctl.orgb.ensure() is True
+    ctl._apply_openrgb()
+    assert ("mode", "Kingston Fury DDR4", "Static", [(0, 255, 0)], None) in openrgb.LOG
+    clock[0] += 5
+    assert ctl.orgb.ensure() is False  # at most every RETRY s
+
+
 def test_openrgb_first_try_right_after_boot(monkeypatch):
     import time
 

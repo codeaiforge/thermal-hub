@@ -41,12 +41,27 @@ class OrgbBackend:
         return self.client is not None
 
     def ensure(self):
-        """Connect if not connected (at most every RETRY s). Returns True when newly connected."""
-        if not self.enabled or self.lib is None or self.client is not None:
+        """Connect if not connected, else refresh the device list (at most every RETRY s).
+        Returns True when there is something to apply saved settings to: a new connection, or a
+        device list that changed."""
+        if not self.enabled or self.lib is None:
             return False
         if time.monotonic() - self.last_try < self.RETRY:
             return False
         self.last_try = time.monotonic()
+        if self.client is not None:
+            # OpenRGB announces device-list changes (its detection finishing ~20 s after start,
+            # hotplug), but the client only reads that when it next asks; so ask now and then.
+            n = len(self.client.devices)
+            try:
+                self.client.update()
+            except Exception as e:
+                self.drop(e)
+                return False
+            if len(self.client.devices) != n:
+                log.info("OpenRGB now lists %d devices (was %d)", len(self.client.devices), n)
+                return True
+            return False
         try:
             self.client = self.lib.OpenRGBClient(self.host, self.port, "thermalhub")
             self.error = None
