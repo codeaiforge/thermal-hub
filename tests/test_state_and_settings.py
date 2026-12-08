@@ -106,7 +106,7 @@ def test_openrgb_first_try_right_after_boot(monkeypatch):
 
     from thermalhub.orgb import OrgbBackend
 
-    monkeypatch.setattr(time, "monotonic", lambda: 12.0)  # 12 s after boot, less than RETRY
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)  # 5 s after boot, less than RETRY
     b = OrgbBackend({"enabled": True})
     assert b.ensure() and b.client is not None
 

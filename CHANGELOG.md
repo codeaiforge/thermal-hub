@@ -28,6 +28,8 @@ All notable changes to ThermalHub are documented here. The format follows
 ### Fixed
 
 - Handing a header back to automatic on the out-of-tree nct6687 driver used a value it refuses.
+- OpenRGB is retried every 10 s instead of 30 s, so lighting comes back sooner after OpenRGB
+  restarts (OpenRGB 1.1 can crash in its USB hotplug code).
 
 ## [0.3.0] — 2026-12-07
 

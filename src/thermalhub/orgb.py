@@ -15,7 +15,7 @@ log = logging.getLogger("thermalhub.openrgb")
 
 
 class OrgbBackend:
-    RETRY = 30
+    RETRY = 10  # OpenRGB 1.1 crashes now and then and restarts in ~5 s; come back soon after
 
     def __init__(self, cfg):
         self.enabled = bool(cfg.get("enabled", True))

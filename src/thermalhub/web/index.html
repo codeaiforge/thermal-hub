@@ -845,7 +845,7 @@ function openrgbCard() {
   if (!o.connected) {
     card.append(el("p", { class: "desc" }, "Motherboard, RAM, GPU and peripheral lighting through OpenRGB."),
       el("div", { class: "err", style: "color:var(--muted)" }, o.error || "Not connected"),
-      el("p", { class: "desc", style: "margin-top:8px" }, "In OpenRGB open the ", el("b", {}, "SDK Server"), " tab (top bar, next to Devices and Settings) and press ", el("b", {}, "Start Server"), ", or launch it with ", el("code", {}, "openrgb --startminimized --server"), ". ThermalHub reconnects within 30 s."));
+      el("p", { class: "desc", style: "margin-top:8px" }, "In OpenRGB open the ", el("b", {}, "SDK Server"), " tab (top bar, next to Devices and Settings) and press ", el("b", {}, "Start Server"), ", or launch it with ", el("code", {}, "openrgb --startminimized --server"), ". ThermalHub reconnects within 10 s."));
     return card;
   }
   if (!o.devices.length) { card.append(el("p", { class: "desc" }, "OpenRGB is connected but lists no devices (NZXT devices are controlled above).")); return card; }
