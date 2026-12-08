@@ -85,6 +85,13 @@ class NvBackend:
     def channels(self):
         return self.channels_
 
+    def usage(self):
+        """The first GPU's load in %, or None."""
+        try:
+            return self.nv.nvmlDeviceGetUtilizationRates(self.gpus[0][1]).gpu
+        except Exception:
+            return None
+
     def sources(self):
         out = []
         for gi, h, name in self.gpus:

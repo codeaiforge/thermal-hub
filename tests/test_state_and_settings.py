@@ -389,6 +389,30 @@ def test_lcd_sensor_screens_carousel_and_release(make_controller):
     assert ("screen", "liquid", None) in liquidctl.CALLS
 
 
+def test_lcd_gauge_load_and_history_pages(make_controller):
+    import liquidctl
+
+    ctl = make_controller()
+    dev = next(d for d in ctl.lc.devices.values() if d.lcd)
+    for bad in (["gauge"], ["gauge", "nope"], ["history", "cpu", 5], ["history", "cpu"]):
+        with pytest.raises(ApiError):
+            ctl.set_lcd({"device": dev.key, "action": "sensors", "value": {"pages": [bad]}})
+    for t in range(0, 600, 10):  # ten minutes of CPU history
+        ctl.history.add(t, {"temp:cpu": 40 + t / 30})
+    ctl.sysmon.data["cpu_total"] = 37.4
+    ctl.set_lcd({"device": dev.key, "action": "screen", "value": "liquid"})  # sensors after it used to fail
+    for page in (["gauge", "cpu"], ["load"], ["history", "cpu", 10]):
+        liquidctl.CALLS.clear()
+        ctl.set_lcd({"device": dev.key, "action": "sensors", "value": {"pages": [page], "seconds": 10}})
+        assert [c[1] for c in liquidctl.CALLS] == ["static"]  # drawn and sent
+        ctl._run_lcd(dev)
+        assert len(liquidctl.CALLS) == 1  # nothing changed: not sent again
+    draw, shown = ctl._lcd_page(["load"], (240, 240))
+    assert shown[1][0] == ("CPU", 37, round(ctl.src_values["cpu"]))
+    draw, shown = ctl._lcd_page(["history", "cpu", 10], (240, 240))
+    assert shown[3][0] == 40.0 and len(shown[3]) <= 60 and draw().size == (240, 240)
+
+
 def test_temperature_colours_sync_all_and_zones(make_controller):
     import liquidctl
     import openrgb

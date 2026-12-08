@@ -23,6 +23,13 @@ All notable changes to ThermalHub are documented here. The format follows
   ThermalHub has lost a device or a temperature is over a limit, the chosen NZXT and OpenRGB
   lights turn to a warning colour, flashing if you like, and go back to their own lighting when
   it clears. Off by default; a Test button shows it for 10 s (#24).
+- Three new pump-screen pages for the sensor carousel: a **gauge**, **CPU and GPU load** bars
+  next to their temperatures, and a **history line** of the last 10, 30 or 60 minutes (#27).
+
+### Fixed
+
+- Switching the pump screen from the coolant screen to sensor screens failed with "unsupported
+  operand type(s)" until ThermalHub restarted.
 
 ## [0.4.1] — 2026-12-08
 

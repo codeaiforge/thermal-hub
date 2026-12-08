@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.request
 
+from .history import STEP as HISTORY_STEP
 from .history import History, prometheus
 from .hwmon import HwmonBackend
 from .lc import LcBackend
@@ -830,7 +831,9 @@ class Controller:
         ImageOps.fit(im, size).save(self._lcd_image(dev))
 
     def _check_sensor_pages(self, dev, v):
-        """{"pages": [[source id, ...up to 3] or ["image"], ...up to 6], "seconds": 3-60}"""
+        """{"pages": [page, ...up to 6], "seconds": 3-60}. A page is [source id, ...up to 3], ["image"],
+        ["gauge", source id], ["load"] (CPU and GPU usage with their temperatures) or
+        ["history", source id, minutes 10-60]."""
         if not isinstance(v, dict) or not isinstance(v.get("pages"), list) or not 1 <= len(v["pages"]) <= 6:
             raise ApiError("sensors needs 1 to 6 pages")
         known = {s["id"] for s in self.sources()}
@@ -841,6 +844,14 @@ class Controller:
             if p == ["image"]:
                 if not os.path.exists(self._lcd_image(dev)):
                     raise ApiError("upload a picture first")
+            elif p == ["load"]:
+                pass
+            elif p[0] == "gauge":
+                if len(p) != 2 or p[1] not in known:
+                    raise ApiError(f"a gauge shows one known sensor: {p}")
+            elif p[0] == "history":
+                if len(p) != 3 or p[1] not in known or not isinstance(p[2], int) or not 10 <= p[2] <= 60:
+                    raise ApiError(f"a history shows one known sensor over 10-60 minutes: {p}")
             elif not all(isinstance(s, str) and s in known for s in p):
                 raise ApiError(f"unknown sensor in {p}")
             pages.append(list(p))
@@ -862,7 +873,7 @@ class Controller:
         path = self._lcd_sent(dev)
         im.save(path)
         self.lc.set_lcd(dev, "image", path)
-        self.lcd_frames[dev.key] = self.lcd_frames.get(dev.key, 0) + 1
+        self.lcd_frames[dev.key] = (self.lcd_frames.get(dev.key) or 0) + 1  # None after the coolant screen
 
     def _set_lcd(self, dev, action, value):
         if action == "screen" and value == "image":
@@ -893,30 +904,67 @@ class Controller:
         """Sensor screens: draw the current page and send it when the page or a value changes."""
         from PIL import Image
 
-        from .lcdscreen import render, short_label
-
         cfg = self.state["lcd"].get(dev.key, {}).get("sensors")
         if not cfg:
             return
         now = time.time() if now is None else now
         i = int(now // cfg["seconds"]) % len(cfg["pages"])
         page = cfg["pages"][i]
-        if page == ["image"]:
-            shown = (i, "image")
-        else:
-            srcs = {s["id"]: s for s in self.sources()}
-            vals = [(short_label(srcs.get(s, {"id": s})), srcs.get(s, {}).get("value")) for s in page]
-            shown = (i, tuple((label, None if t is None else round(t)) for label, t in vals))
+        size = tuple(getattr(dev.drv, "lcd_resolution", None) or (240, 240))
+        draw, shown = self._lcd_page(page, size)
+        shown = (i, shown)
         last = self.lcd_shown.get(dev.key)
         if shown == last:
             return
         if last and last[0] == i and time.monotonic() - self.lcd_sent_at.get(dev.key, 0) < self.LCD_MIN_GAP:
             return  # same page, new values: a send takes about 1 s, so not more often than this
-        size = tuple(getattr(dev.drv, "lcd_resolution", None) or (240, 240))
-        im = Image.open(self._lcd_image(dev)) if page == ["image"] else render(vals, size)
+        im = Image.open(self._lcd_image(dev)) if page == ["image"] else draw()
         self._send_frame(dev, im)
         self.lcd_shown[dev.key] = shown
         self.lcd_sent_at[dev.key] = time.monotonic()
+
+    def _lcd_page(self, page, size):
+        """(draw, shown) for a sensor-screen page: shown holds what the frame shows, rounded as drawn,
+        so a frame is only drawn and sent when it would look different."""
+        from . import lcdscreen
+
+        if page == ["image"]:
+            return None, "image"
+        srcs = {s["id"]: s for s in self.sources()}
+
+        def val(sid):
+            t = srcs.get(sid, {}).get("value")
+            return None if t is None else round(t)
+
+        def name(sid):
+            return lcdscreen.short_label(srcs.get(sid, {"id": sid}))
+
+        if page[0] == "gauge":
+            sid = page[1]
+            lo, hi = (20, 50) if sid.startswith("liquid:") else (20, 100)
+            args = (name(sid), val(sid), lo, hi)
+            return lambda: lcdscreen.gauge(*args, size), ("gauge", *args)
+        if page[0] == "load":
+            gpu = next((s for s in srcs.values() if s.get("kind") == "gpu"), None)
+            busy = self.nv.usage() if self.nv and self.nv.ok else self.sysmon.data.get("gpu_busy")
+            rows = [("CPU", self.sysmon.data.get("cpu_total"), val("cpu"))]
+            if gpu or busy is not None:
+                rows.append(("GPU", busy, val(gpu["id"]) if gpu else None))
+            rows = [(label, None if p is None else round(p), t) for label, p, t in rows]
+            return lambda: lcdscreen.load(rows, size), ("load", tuple(rows))
+        if page[0] == "history":
+            sid, minutes = page[1], page[2]
+            col = f"temp:{sid}"
+            q = self.history.query(minutes, [col])
+            k = q["columns"].index(col) if col in q["columns"] else None
+            pts = [r[k] if k else None for r in q["rows"]]
+            pts = [None] * (minutes * 60 // HISTORY_STEP - len(pts)) + pts  # a short history starts on the right
+            step = max(1, len(pts) // 60)  # at most 60 points: plenty for 170 px, and fewer resends
+            pts = [None if p is None else round(p * 2) / 2 for p in pts[::step]]  # half degrees: smooth, few resends
+            args = (name(sid), val(sid), pts, minutes)
+            return lambda: lcdscreen.history(*args, size), ("history", args[0], args[1], tuple(pts))
+        vals = [(name(s), val(s)) for s in page]
+        return lambda: lcdscreen.render(vals, size), tuple(vals)
 
     def _restore_lcd(self, dev):
         """Brightness, then rotation, then the screen, so a picture is sent the right way up."""

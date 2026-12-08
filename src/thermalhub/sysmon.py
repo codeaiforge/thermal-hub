@@ -183,6 +183,9 @@ class SystemMonitor:
         up = read_text("/proc/uptime")
         if up:
             d["uptime"] = int(float(up.split()[0]))
+        busy = read_text(next(iter(sorted(glob.glob("/sys/class/drm/card*/device/gpu_busy_percent"))), ""))
+        if busy and busy.isdigit():
+            d["gpu_busy"] = int(busy)  # AMD (and newer Intel) GPU load
         fs = self._freqs()
         if fs:
             d["freq"] = {"avg": round(sum(fs) / len(fs)), "max": round(max(fs))}
