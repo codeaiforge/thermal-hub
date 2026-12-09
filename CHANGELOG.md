@@ -6,6 +6,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-09
+
+Cooling health and several PCs: ThermalHub notices fans, pumps and coolant drifting from their
+own baseline, and one dashboard watches every PC that runs it.
+
 ### Added
 
 - **Cooling health**: each fan and pump learns its own baseline, its rpm at each duty, and the
@@ -224,7 +229,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.3.0...v0.4.0
