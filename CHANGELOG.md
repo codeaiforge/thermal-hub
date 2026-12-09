@@ -6,14 +6,35 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
+## [0.7.0] — 2026-12-09
 
-- The service unit is tighter: kernel logs, hostname, realtime scheduling and namespaces are
-  off limits, memory can't be both writable and executable, only the system calls a normal
-  service needs are allowed, and new files are private. `systemd-analyze security` goes from
-  5.3 MEDIUM to 2.9 OK; docs/architecture.md lists what stays off and why (#35)
-- A plain-HTTP request to the HTTPS port, such as an old `http://` bookmark, logs one line
-  instead of a traceback
+Unattended safety and safe defaults: ThermalHub hands the fans back on its own when it hangs, a
+write keeps failing, the config is broken or the BIOS won't let go, and it is reachable only as
+far as you choose.
+
+### Added
+
+- systemd watchdog: the control loop reports to systemd on every pass. If it hangs without
+  exiting (for example on a stuck USB read), systemd kills it after 60 s, the fans and pump are
+  handed back as after any stop, and the service restarts. Before, they stayed at the last
+  speed ThermalHub set until someone noticed (#29)
+- A fan or pump whose writes keep failing (a driver reloaded, a cooler dropped off) is handed
+  back to the BIOS or the device after 10 s, with an alert in the banner, webhook and MQTT. Its
+  card says why. ThermalHub tries it again each minute and clears the alert once writes work.
+  Before, it kept trying and the fan stayed wherever it was (#30)
+- Fans the BIOS takes back are taken back: each pass reads the header's mode, on every board,
+  not only nct6687d. If the BIOS keeps doing it (3 times in 5 minutes), an alert says so and
+  the fan is left to the BIOS until you save a setting; check the BIOS fan settings. For 15 s
+  after start or resume, stall alerts wait, a curve whose sensor isn't back holds its speed
+  instead of jumping to 100 %, and a cooler that didn't open is retried every 5 s (#32)
+- Wrong tokens are throttled: after 5 within a minute from one address, it gets 429 for 60 s,
+  doubling up to 15 minutes, logged once per lockout. Clients behind `tailscale serve` are told
+  apart by `X-Forwarded-For`. The dashboard stops polling while it asks for a token, shows
+  "Locked: try again in N s" during a lockout, and the Other PCs card stops polling a PC that
+  refused its token, so neither locks you out by itself (#33)
+- `thermalhub --check-config` says what is wrong with the config file (#31)
+
+### Changed
 
 - Who may open the dashboard is now a setup choice: **only this PC** (`127.0.0.1`, also what
   Tailscale needs) or **phones and other PCs on this network**, which turns on HTTPS with a
@@ -21,39 +42,22 @@ All notable changes to ThermalHub are documented here. The format follows
   (a package, `--yes`) starts with this PC only; before, every install listened on the network
   over plain HTTP. Existing installs keep their setting; plain HTTP on the network now shows a
   warning in setup and in **Settings → Setup** (#34)
-
-### Added
-
-- Wrong tokens are throttled: after 5 within a minute from one address, it gets 429 for 60 s,
-  doubling up to 15 minutes, logged once per lockout. The dashboard stops polling while it asks
-  for a token, shows "Locked: try again in N s" during a lockout, and the Other PCs card stops
-  polling a PC that refused its token, so neither locks you out by itself (#33)
-
-- Fans the BIOS takes back are taken back: each pass reads the header's mode, on every board,
-  not only nct6687d. If the BIOS keeps doing it (3 times in 5 minutes), an alert says so and
-  the fan is left to the BIOS until you save a setting; check the BIOS fan settings. For 15 s
-  after start or resume, stall alerts wait, a curve whose sensor isn't back holds its speed
-  instead of jumping to 100 %, and a cooler that didn't open is retried every 5 s (#32)
-
-- A fan or pump whose writes keep failing (a driver reloaded, a cooler dropped off) is handed
-  back to the BIOS or the device after 10 s, with an alert in the banner, webhook and MQTT. Its
-  card says why. ThermalHub tries it again each minute and clears the alert once writes work.
-  Before, it kept trying and the fan stayed wherever it was (#30)
-
-- systemd watchdog: the control loop reports to systemd on every pass. If it hangs without
-  exiting (for example on a stuck USB read), systemd kills it after 60 s, the fans and pump are
-  handed back as after any stop, and the service restarts. Before, they stayed at the last
-  speed ThermalHub set until someone noticed (#29)
+- The service unit is tighter: kernel logs, hostname, realtime scheduling and namespaces are
+  off limits, memory can't be both writable and executable, only the system calls a normal
+  service needs are allowed, and new files are private. `systemd-analyze security` goes from
+  5.3 MEDIUM to 2.9 OK; docs/architecture.md lists what stays off and why (#35)
 
 ### Fixed
 
+- A broken config file no longer makes the service restart every 3 seconds forever: it exits
+  with code 78, systemd leaves it stopped, and the fans go back to the BIOS. Setup runs
+  `--check-config` before restarting the service, so an upgrade never restarts into a config
+  it can't read (#31)
 - A fan setting that failed half-way (the header taken, the speed write refused) left the
   fan stuck at whatever speed it had, with neither ThermalHub nor the BIOS driving it. A failed
-  change now goes back to the previous setting
-- A broken config file no longer makes the service restart every 3 seconds forever: it exits
-  with code 78, systemd leaves it stopped, and the fans go back to the BIOS. New
-  `thermalhub --check-config` says what is wrong, and setup runs it before restarting the
-  service, so an upgrade never restarts into a config it can't read (#31)
+  change now goes back to the previous setting, or hands the fan back if that fails too
+- A plain-HTTP request to the HTTPS port, such as an old `http://` bookmark, logs one line
+  instead of a traceback
 
 ## [0.6.0] — 2026-12-09
 
@@ -278,7 +282,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.0...v0.4.1

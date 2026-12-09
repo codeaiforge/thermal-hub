@@ -2,4 +2,4 @@
 # Copyright (C) 2026 CodeAIForge
 """ThermalHub: fan, pump and RGB control for Linux with a web dashboard."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
