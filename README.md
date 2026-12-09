@@ -53,8 +53,8 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
   from cool to hot.
 - **Kraken LCD.** Your own picture, sensor screens (one to three temperatures, or a carousel of pages), or the coolant screen; a live preview, brightness, rotation and tilt.
 - **Dashboard.** Installable web app (PWA) for desktop and phone with live temperatures and
-  history, a system panel (per-core CPU load, memory, network, disk, all sensors), presets and a
-  demo mode.
+  history in °C or °F, a system panel (per-core CPU load, memory, network, disk, all sensors),
+  presets, a one-click dust clear (every fan at 100 % for 60 s) and a demo mode.
 - **History.** The service keeps 24 h of temperatures, speeds and duties: the chart shows 10 min,
   1 h or 24 h, **CSV** downloads it, and `/metrics` serves it to Prometheus.
 - **Home Assistant.** With an MQTT broker set under **Settings**, ThermalHub shows up in Home

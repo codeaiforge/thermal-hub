@@ -8,6 +8,13 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- **Dust clear** under Presets: every fan and pump at 100 % for 60 s, for example while you
+  blow the dust out, then each back to its setting; **Stop** ends it early. Curves are held
+  meanwhile, and a calibration can't start (#42)
+- Temperatures in **°F**: a °C/°F switch on the Temperatures card, kept per browser. Readings,
+  the history chart, curve editors, hysteresis, alert lighting and temperature-colour limits,
+  "why this speed", health and alerts follow it; the service, API, config and MQTT keep °C (#42)
+
 - Curves can limit how fast fans speed up and slow down, separately (**Speed up** and **Slow
   down**, % a second), so fans can react quickly to heat but not drop right after a short load.
   "Why this speed" says when a limit holds the duty back. A new setting and a missing sensor

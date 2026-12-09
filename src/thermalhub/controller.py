@@ -56,6 +56,7 @@ WRITE_RETRY = 60  # s between tries once handed back
 RECLAIM_LIMIT = 3  # the BIOS taking a header back this often in RECLAIM_WINDOW s: stop fighting it
 RECLAIM_WINDOW = 300
 GRACE = 15  # s after start or resume while sensors and coolers come back
+DUST_SECONDS = 60  # dust clear: every fan and pump at 100 % this long
 
 
 def _hex_ok(c):
@@ -131,6 +132,8 @@ class Controller:
         self.clock = None  # last "HH:MM" seen by the scheduler
         self.last_preset = None
         self.calibrating = {}  # {channel id: progress text} while a calibration runs
+        self.dust_until = 0.0  # monotonic end of a dust clear, 0 when none runs
+        self.dust_chans = []  # the channels a dust clear set to 100 %
         self.last_calibration_error = None
         self.lcd_frames = {}  # device key -> frames sent, so the dashboard knows to refresh its preview
         self.lcd_shown = {}  # device key -> (page, values) last drawn, to send only on a change
@@ -440,6 +443,8 @@ class Controller:
         out = {"mode": mode, **self.control.get(ch.id, {})}
         if ch.id in self.calibrating:
             text = "Calibrating: ThermalHub is stepping the fan through its speeds"
+        elif self.dust_until and ch in self.dust_chans:
+            text = f"Dust clear: 100 % for {self._dust_left()} s more, then back to its setting"
         elif f"reclaim:{ch.id}" in self.alerts:
             who = self._who(ch)
             text = f"{who[0].upper()}{who[1:]} keeps taking it back, so it controls it; save a setting to try again"
@@ -1249,6 +1254,7 @@ class Controller:
                 "ok": True,
                 "rev": self.rev,
                 "time": time.time(),
+                "dust_left": self._dust_left(),
                 "cpu": {"temp": jsonable(self.src_values.get("cpu")), "sensor": self.cpu_label},
                 "channels": chans,
                 "sources": self.sources(),
@@ -1289,6 +1295,46 @@ class Controller:
     CAL_SETTLE = 8  # at most this many 1 s readings per step; a step ends when the speed settles
     CAL_MAX_CPU = 85  # abort above this CPU temperature
 
+    def dust_clear(self, body):
+        """#42: every fan and pump at 100 % for DUST_SECONDS (blowing out dust, or after cleaning),
+        then each back to its setting. {"cancel": true} ends it early."""
+        with self.lock:
+            if body.get("cancel"):
+                self._dust_end()
+                return {"dust_left": 0}
+            if self.calibrating:
+                raise ApiError("a calibration is running", 409)
+            if not self.dust_until:
+                self.dust_chans = [c for c in self.channels().values() if c.writable and "fixed" in c.modes]
+                for ch in self.dust_chans:
+                    try:
+                        self._fixed(ch, 100)
+                    except Exception as e:
+                        log.error("%s: dust clear: %s", ch.id, e)
+                log.info("dust clear: %d fans and pumps at 100 %% for %d s", len(self.dust_chans), DUST_SECONDS)
+            self.dust_until = time.monotonic() + DUST_SECONDS
+            self.rev += 1
+            return {"dust_left": DUST_SECONDS}
+
+    def _dust_left(self):
+        return max(0, round(self.dust_until - time.monotonic())) if self.dust_until else 0
+
+    def _dust_end(self):
+        """Each channel back to its setting, as at start-up; one never set goes back to auto."""
+        if not self.dust_until:
+            return
+        self.dust_until = 0.0
+        for ch in self.dust_chans:
+            cfg = self.state["channels"].get(ch.id) or self._default_for(ch) or {"mode": "auto"}
+            # ponytail: a cooler channel with no setting and no in-cooler curve stays at 100 %
+            try:
+                self._apply(ch, self.validate(ch, cfg, strict=False), "back after the dust clear")
+            except Exception as e:
+                log.error("%s: after dust clear: %s", ch.id, e)
+        self.dust_chans = []
+        self.rev += 1
+        log.info("dust clear over: fans back to their settings")
+
     def calibrate(self, body):
         """Start measuring a fan in the background: duty -> rpm from 100 % down, the duty where it
         stops, and the duty where it starts again. Pumps are never calibrated and AIO fans never go
@@ -1305,6 +1351,8 @@ class Controller:
                 raise ApiError(f"{ch.label} has no speed sensor")
             if self.calibrating:
                 raise ApiError("a calibration is already running", 409)
+            if self.dust_until:
+                raise ApiError("a dust clear is running", 409)
             cpu = self.src_values.get("cpu")
             if cpu is not None and cpu > self.CAL_MAX_CPU - 10:  # it would abort part-way
                 raise ApiError(f"the CPU is at {cpu:.0f} °C; calibrate when the PC is idle", 409)
@@ -1624,8 +1672,12 @@ class Controller:
                     log.error("liquidctl: %s — will reconnect", e)
                     self.need_reconnect = True
                 self._refresh_sources()
+                if self.dust_until and time.monotonic() >= self.dust_until:
+                    self._dust_end()
                 for ch in self.channels().values():
                     cfg = self.state["channels"].get(ch.id)
+                    if self.dust_until and ch in self.dust_chans:
+                        continue  # held at 100 % until the dust clear ends
                     if cfg and cfg.get("mode") == "curve" and ch.id not in self.calibrating:
                         self._drive(ch, cfg)
                 self._feed_watchdog()

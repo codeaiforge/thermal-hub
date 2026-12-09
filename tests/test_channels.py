@@ -467,3 +467,38 @@ def test_step_limit_shows_in_why(make_controller, hwmon):
     ctl._run_curve(ch, cfg)
     w = ctl.why(ch, cfg)["text"]
     assert "rising to it at 1 % a second, now 24 %" in w, w
+
+
+def test_dust_clear_runs_everything_at_100_then_restores(make_controller, hwmon):
+    """#42: every controllable fan and pump at 100 %, curves held, then each back to its setting."""
+    import thermalhub.controller as c
+
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [80, 20]]})
+    nct = hwmon["nct"]
+    assert read(f"{nct}/pwm1") == "102" and read(f"{nct}/pwm2") == "51"
+    amd_before = read(f"{hwmon['amd']}/pwm1_enable")  # never set: auto
+
+    assert ctl.dust_clear({})["dust_left"] == c.DUST_SECONDS
+    assert read(f"{nct}/pwm1") == read(f"{nct}/pwm2") == "255"
+    assert read(f"{hwmon['amd']}/pwm1") == "255"
+    ch2 = ctl.channels()[NCT2]
+    assert "Dust clear" in ctl.why(ch2, ctl.state["channels"][NCT2])["text"]
+    with pytest.raises(ApiError):
+        ctl.calibrate({"id": NCT1})
+
+    ctl.dust_until = c.time.monotonic() - 1  # time's up: the loop ends it
+    ctl._dust_end()
+    assert read(f"{nct}/pwm1") == "102"  # Fixed 40 again
+    assert read(f"{nct}/pwm2") == "51"  # its curve again
+    assert read(f"{hwmon['amd']}/pwm1_enable") == amd_before  # auto: back to the driver
+    assert ctl.snapshot()["dust_left"] == 0
+
+
+def test_dust_clear_cancel(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    ctl.dust_clear({})
+    assert ctl.dust_clear({"cancel": True}) == {"dust_left": 0}
+    assert read(f"{hwmon['nct']}/pwm1") == "102"

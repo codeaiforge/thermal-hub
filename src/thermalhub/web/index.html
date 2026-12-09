@@ -214,7 +214,7 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
 
   <section class="grid" id="grid">
     <div class="card wide">
-      <h2>Temperatures <span class="seg rng" id="histRange"></span><button class="btn sm" id="histCsv" title="Download the history as CSV">CSV</button></h2>
+      <h2>Temperatures <span class="seg rng" id="unitSeg" title="Temperatures in °C or °F, in this browser. The service keeps °C."></span><span class="seg rng" id="histRange"></span><button class="btn sm" id="histCsv" title="Download the history as CSV">CSV</button></h2>
       <div class="legend"><span><i class="sw" style="background:var(--liquid)"></i>Liquid</span><span><i class="sw" style="background:var(--cpu)"></i>CPU</span></div>
       <canvas class="chart" id="chart"></canvas>
     </div>
@@ -231,6 +231,7 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="row"><input type="text" id="presetName" placeholder="e.g. Quiet night" maxlength="40"><button class="btn primary" id="presetSave">Save</button></div>
       <div class="presets" id="presetList"></div>
       <div id="schedule"></div>
+      <div id="dust"></div>
     </div>
     <div class="card">
       <h2>Devices</h2>
@@ -295,6 +296,15 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const prettyMode = m => m.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
 
 /* ------------------------------------------------------------------ state */
+let unitF = store.get("thermalhub.unit") === "F";  // °F is display-only: the API, config and MQTT stay in °C
+const tC = (c, d = 1) => (unitF ? c * 9 / 5 + 32 : +c).toFixed(d);  // a reading in the chosen unit
+const U = () => unitF ? "°F" : "°C";
+// Text from the service says °C. Differences ("moves 2 °C", "6 °C warmer") scale without the +32.
+const degText = s => !unitF || !s ? s : s.replace(/(moves )?(-?\d+(?:\.\d+)?) °C( warmer)?/g, (m, mv, n, w) =>
+  `${mv || ""}${mv || w ? (n * 9 / 5).toFixed(1) : (n * 9 / 5 + 32).toFixed((n.split(".")[1] || "").length)} °F${w || ""}`);
+// A temperature typed in the chosen unit, stored in whole °C as the service takes it.
+const tInput = (c, minC, maxC, label, set) => el("input", { type: "number", min: tC(minC, 0), max: tC(maxC, 0), value: tC(c, 0),
+  "aria-label": `${label} in ${U()}`, onchange: ev => set(Math.round(unitF ? (ev.target.value - 32) * 5 / 9 : +ev.target.value)) });
 let token = store.get("thermalhub.token") || store.get("nzxt.token") || "";  // nzxt.token: pre-1.0 installs
 let DEMO = false, S = null, lastRev = -1, lastKeys = "";
 const hist = [];               // {t, liquid, cpu}
@@ -432,12 +442,13 @@ const demo = (() => {
   async function call(path, opts = {}) {
     await new Promise(r => setTimeout(r, 120));
     const body = opts.body ? JSON.parse(opts.body) : {};
-    if (path === "/api/state") return snapshot();
+    if (path === "/api/state") return { ...snapshot(), dust_left: Math.max(0, Math.round(((st.dustUntil || 0) - Date.now()) / 1000)) };
     if (path.startsWith("/api/history")) return demoHistory(+(new URLSearchParams(path.split("?")[1]).get("minutes") || 60));
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
     else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else if (body.action === "sensors") Object.assign(l, { screen: "sensors", sensors: body.value }); else l[body.action] = body.value; }
     else if (path === "/api/signal") { if (!body.test) Object.assign(st.signal, body); }
+    else if (path === "/api/dustclear") st.dustUntil = body.cancel ? 0 : Date.now() + 60000;
     else if (path === "/api/openrgb") { const { device, ...cfg } = body; st.settings.openrgb[device] = cfg; st.orgbActive[device] = body.mode === "temperature" ? "Direct" : body.mode; }
     else if (path === "/api/lighting/sync") { st.rev++; return { ok: true, result: { devices: 3, errors: [] } }; }
     else if (path === "/api/presets") st.presets[body.name] = {};
@@ -503,7 +514,8 @@ async function poll(forceControls = false) {
     renderSystem();
     const al = S.alerts || [], ab = $("#alertBanner");
     ab.style.display = al.length ? "block" : "none";
-    ab.replaceChildren(...al.map(a => el("div", {}, el("b", {}, "⚠ "), a.message)));
+    ab.replaceChildren(...al.map(a => el("div", {}, el("b", {}, "⚠ "), degText(a.message))));
+    renderDust();
     const keys = S.devices.map(d => d.key).join() + "|" + (S.failed || []).map(f => f.name + f.error).join() + "|" + (S.channels || []).map(c => c.id + c.writable).join() + "|" + (S.openrgb?.connected ? (S.openrgb.devices || []).map(d => d.id + d.modes.length).join() : "off");
     if (forceControls || S.rev !== lastRev || keys !== lastKeys) {
       if (forceControls) for (const k in edits) delete edits[k];
@@ -522,8 +534,8 @@ function findStatus(name) {
 
 function renderKpis() {
   const liquid = findStatus("Liquid temperature"), cpu = S.cpu?.temp;
-  $("#kLiquid").innerHTML = liquid != null ? `${liquid.toFixed(1)}<small>°C</small>` : "–";
-  $("#kCpu").innerHTML = cpu != null ? `${cpu.toFixed(1)}<small>°C</small>` : "–";
+  $("#kLiquid").innerHTML = liquid != null ? `${tC(liquid)}<small>${U()}</small>` : "–";
+  $("#kCpu").innerHTML = cpu != null ? `${tC(cpu)}<small>${U()}</small>` : "–";
   $("#kCpuSensor").textContent = S.cpu?.sensor || "no sensor";
   const pr = findStatus("Pump speed"), pd = findStatus("Pump duty"), fr = findStatus("Fan speed"), fd = findStatus("Fan duty");
   $("#kPump").innerHTML = pr != null ? `${Math.round(pr)}<small>rpm</small>` : "–";
@@ -570,7 +582,7 @@ function renderSystem() {
     y.disk ? `/ ${fmtBytes(y.disk.total - y.disk.free)} of ${fmtBytes(y.disk.total)}` : "",
     y.disk ? bar([[diskPct, heat(diskPct)]]) : null));
   $("#sysTiles").replaceChildren(...tiles);
-  const temps = (y.temps || []).map(t => el("li", {}, el("span", { title: t.chip }, `${t.chip} · ${t.label}`), el("b", { style: t.value > 80 ? "color:var(--bad)" : "" }, t.value.toFixed(1) + " °C")));
+  const temps = (y.temps || []).map(t => el("li", {}, el("span", { title: t.chip }, `${t.chip} · ${t.label}`), el("b", { style: t.value > 80 ? "color:var(--bad)" : "" }, tC(t.value) + " " + U())));
   const fans = (y.fans || []).map(f => el("li", {}, el("span", { title: f.chip }, `${f.chip} · ${f.label}`), el("b", {}, f.rpm ? f.rpm + " rpm" : "stopped")));
   $("#sysSensors").replaceChildren(
     el("div", {}, el("h3", {}, "Temperature sensors"), el("ul", {}, temps.length ? temps : el("li", {}, el("span", {}, "none exposed")))),
@@ -603,6 +615,20 @@ function renderSchedule() {
       when,
       el("select", { style: "min-width:9em", onchange: ev => (schedDraft.preset = ev.target.value) }, S.presets.map(n => el("option", { value: n, selected: n === schedDraft.preset }, n))),
       el("button", { class: "btn", onclick: () => save([...rules, schedDraft.kind === "at" ? { at: schedDraft.at, preset: schedDraft.preset } : { profile: schedDraft.profile, preset: schedDraft.preset }]) }, "Add")));
+}
+
+function renderUnit() {
+  $("#unitSeg").replaceChildren(...[["C", "°C"], ["F", "°F"]].map(([u, t]) => el("button", { class: (u === "F") === unitF ? "on" : "",
+    onclick: () => { unitF = u === "F"; store.set("thermalhub.unit", u); renderUnit(); poll(true); loadHistory(); } }, t)));
+}
+// Dust clear (#42): every fan and pump at 100 % for 60 s, then back to its setting.
+function renderDust() {
+  const left = S?.dust_left || 0, box = $("#dust");
+  if (S?.access === "read") return box.replaceChildren();
+  box.replaceChildren(el("div", { class: "row" },
+    el("span", { class: "desc", style: "flex:1;margin:0" }, left ? `Dust clear: every fan and pump at 100 % for ${left} s more.` : "Dust clear: every fan and pump at 100 % for 60 s, e.g. while you blow the dust out."),
+    left ? el("button", { class: "btn sm", onclick: ev => apply("/api/dustclear", { cancel: true }, "Fans back to their settings", ev.target) }, "Stop")
+      : el("button", { class: "btn sm", onclick: ev => apply("/api/dustclear", {}, "Every fan and pump at 100 % for 60 s", ev.target) }, "Dust clear")));
 }
 
 /* ------------------------------------------------------------------ chart */
@@ -647,7 +673,7 @@ function drawChart() {
   g.font = "10px system-ui"; g.fillStyle = "#8a93a0"; g.strokeStyle = "#232830"; g.lineWidth = 1;
   const step = (hi - lo) > 40 ? 20 : 10;
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
-    g.beginPath(); g.moveTo(L, y(v) + .5); g.lineTo(w - R, y(v) + .5); g.stroke(); g.fillText(v + "°", 4, y(v) + 3);
+    g.beginPath(); g.moveTo(L, y(v) + .5); g.lineTo(w - R, y(v) + .5); g.stroke(); g.fillText(tC(v, 0) + "°", 4, y(v) + 3);
   }
   for (const f of [0, 0.5, 1]) { const m = histMin * f, lbl = !m ? "now" : m >= 60 ? `-${m / 60}h` : `-${m}m`;
     g.fillText(lbl, x(now - m * 60000) - (m ? (f === 1 ? 0 : 12) : 18), h - 4); }
@@ -675,12 +701,12 @@ function curveEditor({ points, domain, floor, color, now, onChange }) {
     const grid = mk("g", { class: "grid" });
     for (let d = 0; d <= 100; d += 25) { grid.append(mk("line", { x1: L, x2: W - R, y1: Y(d), y2: Y(d) })); const tx = mk("text", { x: 4, y: Y(d) + 3 }); tx.textContent = d + "%"; svg.append(tx); }
     const tstep = (t1 - t0) > 50 ? 20 : 10;
-    for (let t = Math.ceil(t0 / tstep) * tstep; t <= t1; t += tstep) { grid.append(mk("line", { x1: X(t), x2: X(t), y1: T, y2: H - B })); const tx = mk("text", { x: X(t) - 8, y: H - 8 }); tx.textContent = t + "°"; svg.append(tx); }
+    for (let t = Math.ceil(t0 / tstep) * tstep; t <= t1; t += tstep) { grid.append(mk("line", { x1: X(t), x2: X(t), y1: T, y2: H - B })); const tx = mk("text", { x: X(t) - 8, y: H - 8 }); tx.textContent = tC(t, 0) + "°"; svg.append(tx); }
     svg.prepend(grid);
     if (floor > 0) svg.append(mk("rect", { x: L, y: Y(floor), width: W - L - R, height: Y(0) - Y(floor), fill: "#ff5d6c14" }));
     if (now != null && now >= t0 && now <= t1) {
       svg.append(mk("line", { x1: X(now), x2: X(now), y1: T, y2: H - B, stroke: "#e7eaee66", "stroke-dasharray": "3 3" }));
-      const tx = mk("text", { x: Math.min(X(now) + 4, W - R - 34), y: T + 10 }); tx.textContent = `now ${(+now).toFixed(0)}°`; svg.append(tx);
+      const tx = mk("text", { x: Math.min(X(now) + 4, W - R - 34), y: T + 10 }); tx.textContent = `now ${tC(now, 0)}°`; svg.append(tx);
     }
     const ext = [[t0, points[0][1]], ...points, [t1, points[points.length - 1][1]]];
     svg.append(mk("polyline", { points: ext.map(p => `${X(p[0])},${Y(p[1])}`).join(" "), fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linejoin": "round" }));
@@ -689,7 +715,7 @@ function curveEditor({ points, domain, floor, color, now, onChange }) {
       c.addEventListener("pointerdown", e => { drag = sel = i; svg.setPointerCapture(e.pointerId); draw(); e.preventDefault(); });
       svg.append(c);
     });
-    list.replaceChildren(...points.map((p, i) => el("span", { class: "p" + (i === sel ? " sel" : ""), onclick: () => { sel = i; draw(); } }, `${p[0]}° → ${p[1]}%`)));
+    list.replaceChildren(...points.map((p, i) => el("span", { class: "p" + (i === sel ? " sel" : ""), onclick: () => { sel = i; draw(); } }, `${tC(p[0], 0)}° → ${p[1]}%`)));
   }
   svg.addEventListener("pointermove", e => {
     if (drag < 0) return;
@@ -783,7 +809,7 @@ function channelEditor(ch, rerender) {
       const [a, b] = c.ids;
       const setSrc = (a, b, how) => { e.source = b && b !== a ? `${how}:${a}|${b}` : a; rerender(); };
       const opts = (sel, none) => [none ? el("option", { value: "", selected: !sel }, "nothing else") : null,
-        ...(S.sources || []).map(s => el("option", { value: s.id, selected: s.id === sel }, `${s.label}${s.value != null ? ` — ${(+s.value).toFixed(0)}°` : ""}`))];
+        ...(S.sources || []).map(s => el("option", { value: s.id, selected: s.id === sel }, `${s.label}${s.value != null ? ` — ${tC(s.value, 0)}°` : ""}`))];
       const num = (val, max, unit, set, title) => el("span", { title }, el("input", { type: "number", min: 0, max, step: unit === "s" ? 1 : 0.5, value: val, style: "width:72px;flex:none",
         onchange: ev => set(Math.min(max, Math.max(0, +ev.target.value || 0))) }), " " + unit);
       box.append(
@@ -792,7 +818,8 @@ function channelEditor(ch, rerender) {
           b ? el("div", { class: "seg", style: "margin:0" }, [["max", "Hottest"], ["avg", "Average"]].map(([h, t]) =>
             el("button", { class: c.how === h ? "on" : "", onclick: () => setSrc(a, b, h) }, t))) : null),
         el("div", { class: "row" }, el("label", {}, "Hysteresis"),
-          num(e.hyst, 10, "°C", v => { e.hyst = v; }, "Ignore temperature changes smaller than this, except at the curve's ends")),
+          unitF ? num(+(e.hyst * 1.8).toFixed(1), 18, "°F", v => { e.hyst = +(v / 1.8).toFixed(1); }, "Ignore temperature changes smaller than this, except at the curve's ends")
+            : num(e.hyst, 10, "°C", v => { e.hyst = v; }, "Ignore temperature changes smaller than this, except at the curve's ends")),
         el("div", { class: "row" }, el("label", {}, "Response"),
           num(e.resp, 60, "s", v => { e.resp = v; }, "Extra smoothing: how fast the fans follow a temperature change; 0 = default")),
         el("div", { class: "row" }, el("label", {}, "Speed up"),
@@ -840,9 +867,9 @@ function readout(ch) {
 }
 
 // Why the channel runs at its speed (who controls it; on a curve, sensor → curve → adjustments)
-const whyLine = ch => el("p", { class: "why", "data-why": ch.id }, ch.why?.text || "");
+const whyLine = ch => el("p", { class: "why", "data-why": ch.id }, degText(ch.why?.text) || "");
 // Cooling health: rpm at a duty against the channel's own baseline (and a pump's coolant at idle)
-const healthText = ch => ch.health ? "Health: " + ch.health.text : "";
+const healthText = ch => ch.health ? "Health: " + degText(ch.health.text) : "";
 const healthLine = ch => !ch.health ? null : el("p", { class: "why health h-" + ch.health.status, "data-health": ch.id }, healthText(ch),
   ch.health.status !== "learning" ? el("button", { class: "linkbtn", title: "Forget the baseline and learn it again, e.g. after replacing the fan",
     onclick: ev => { if (confirm(`Learn what's normal for ${ch.label} again?`)) apply("/api/health/reset", { id: ch.id }, `${ch.label}: learning again`, ev.target); } }, "Reset") : null);
@@ -882,13 +909,13 @@ function groupCard(chs) {
 function updateReadouts() {
   let appear = false;
   const sh = document.querySelector("[data-signal]");
-  if (sh) sh.textContent = S.signal?.active ? `Showing: ${S.signal.active}` : S.settings.signal?.enabled ? "No problem now." : "Off.";
+  if (sh) sh.textContent = S.signal?.active ? `Showing: ${degText(S.signal.active)}` : S.settings.signal?.enabled ? "No problem now." : "Off.";
   document.querySelector('[data-live="orgb"]')?.replaceWith(liveColors());
   for (const ch of S.channels || []) {
     const r = document.querySelector(`[data-read="${CSS.escape(ch.id)}"]`);
     if (r) r.replaceWith(readout(ch));
     const w = document.querySelector(`[data-why="${CSS.escape(ch.id)}"]`);
-    if (w) w.textContent = ch.why?.text || "";
+    if (w) w.textContent = degText(ch.why?.text) || "";
     const hl = document.querySelector(`[data-health="${CSS.escape(ch.id)}"]`);
     if (hl && hl.firstChild) hl.firstChild.textContent = healthText(ch);
     else if (w && ch.health) appear = true;  // its health line is new: draw the cards again
@@ -970,7 +997,7 @@ const ANIMATED = m => !["off", "fixed", "super-fixed"].includes(m);
 const tempOf = cfg => cfg?.mode === "temperature" ? { source: cfg.source, colors: [...cfg.colors], range: [...cfg.range] }
   : { source: (S.sources || []).some(s => s.id === "cpu") ? "cpu" : S.sources?.[0]?.id, colors: ["#3fb8e8", "#ffd23f", "#ff2d2d"], range: [40, 80] };
 function tempRows(t, rerender) {
-  const deg = i => el("input", { type: "number", min: 0, max: 120, value: t.range[i], "aria-label": i ? "Hot at °C" : "Cool up to °C", onchange: ev => (t.range[i] = +ev.target.value) });
+  const deg = i => tInput(t.range[i], 0, 120, i ? "Hot temperature" : "Cool temperature", v => (t.range[i] = v));
   return [
     el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => (t.source = ev.target.value) },
       (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === t.source }, s.label)))),
@@ -978,7 +1005,7 @@ function tempRows(t, rerender) {
       t.colors.map((c, i) => el("input", { type: "color", value: c, "aria-label": `Colour ${i + 1}`, oninput: ev => { t.colors[i] = ev.target.value; } })),
       t.colors.length < 3 ? el("button", { class: "btn sm", onclick: () => { t.colors.splice(1, 0, "#ffd23f"); rerender(); } }, "+") : null,
       t.colors.length > 2 ? el("button", { class: "btn sm", onclick: () => { t.colors.splice(1, 1); rerender(); } }, "−") : null)),
-    el("div", { class: "row" }, el("label", {}, "Range"), el("span", { class: "inl" }, "from", deg(0), "to", deg(1), "°C")),
+    el("div", { class: "row" }, el("label", {}, "Range"), el("span", { class: "inl" }, "from", deg(0), "to", deg(1), U())),
   ];
 }
 
@@ -1021,12 +1048,12 @@ function signalCard() {
     devices: e.devices.length === sg.targets.length ? [] : e.devices }, e.enabled ? "Alert lighting on" : "Alert lighting off", ev.target).then(() => delete edits.signal);
   card.append(...[el("div", { class: "h2row" }, el("h2", {}, "Alert lighting"), sw),
     el("p", { class: "desc" }, "Turns the lights to a warning colour while there is a problem, then back to their own lighting."),
-    el("p", { class: "hint", "data-signal": "1" }, sg.active ? `Showing: ${sg.active}` : saved.enabled ? "No problem now." : "Off."),
+    el("p", { class: "hint", "data-signal": "1" }, sg.active ? `Showing: ${degText(sg.active)}` : saved.enabled ? "No problem now." : "Off."),
     el("div", { class: "ticks" },
       tick("A fan or pump stopped", e.stall, v => (e.stall = v)),
       tick("ThermalHub lost a device", e.lost, v => (e.lost = v)),
       el("div", { class: "inl" }, tick("Temperature over", !!e.temp, v => (e.temp = v ? { ...e.t } : null)),
-        el("input", { type: "number", min: 30, max: 110, value: e.t.above, "aria-label": "Limit in °C", onchange: ev => { e.t.above = +ev.target.value; if (e.temp) e.temp.above = e.t.above; } }), "°C")),
+        tInput(e.t.above, 30, 110, "Limit", v => { e.t.above = v; if (e.temp) e.temp.above = v; }), U())),
     e.temp ? el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => { e.t.source = e.temp.source = ev.target.value; } },
       (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === e.temp.source }, s.label)))) : null,
     el("div", { class: "row" }, el("label", {}, "Color"), el("div", { class: "colors" }, el("input", { type: "color", value: e.color, oninput: ev => (e.color = ev.target.value) }),
@@ -1390,8 +1417,8 @@ function pcRow(p) {
   const al = s?.alerts || [], hot = (s?.sources || []).filter(x => x.value != null).sort((a, b) => b.value - a.value)[0];
   const spin = (s?.channels || []).filter(c => c.rpm > 0).length;
   const detail = err || (!s ? "Connecting…"
-    : [hot ? `Hottest ${hot.label} ${hot.value.toFixed(0)} °C` : "No temperatures", `${spin} fan${spin === 1 ? "" : "s"} turning`,
-       al.length ? `⚠ ${al[0].message}` + (al.length > 1 ? ` (+${al.length - 1})` : "") : "no alerts"].join(" · "));
+    : [hot ? `Hottest ${hot.label} ${tC(hot.value, 0)} ${U()}` : "No temperatures", `${spin} fan${spin === 1 ? "" : "s"} turning`,
+       al.length ? `⚠ ${degText(al[0].message)}` + (al.length > 1 ? ` (+${al.length - 1})` : "") : "no alerts"].join(" · "));
   return el("div", { class: "preset pc" },
     el("i", { class: "dot " + (err ? "bad" : !s ? "" : al.length ? "warn" : "live") }),
     el("span", { title: p.url }, s?.system?.hostname || host, s?.access === "read" ? " · read-only" : ""),
@@ -1425,7 +1452,7 @@ $("#pcAdd").onclick = () => {
   if (!DEMO && !token) showToken();
   if (!DEMO && "serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
   await poll(true);
-  loadHistory();
+  renderUnit(); loadHistory();
   setInterval(poll, 2000);
   pollPcs(); setInterval(pollPcs, 5000);
 })();

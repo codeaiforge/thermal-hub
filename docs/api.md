@@ -48,7 +48,7 @@ a PC that only speaks plain HTTP (the browser blocks mixed content).
 `/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
 note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl
 devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `settings`,
-`presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active alerts: id, kind `stall`, `health`, `write` or `reclaim`, message, since) and `rev`
+`presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active alerts: id, kind `stall`, `health`, `write` or `reclaim`, message, since), `dust_left` (seconds of a dust clear left, 0 when none runs) and `rev`
 (increments whenever settings or alerts change).
 
 Each channel's `why` says why it runs at its speed: `text` (the sentence the dashboard shows),
@@ -106,6 +106,7 @@ fall. A new setting and a sensor with no reading (100 %) are never slowed.
 | POST | `/api/presets` | `{"name"}` — save current settings |
 | POST | `/api/presets/apply` | `{"name"}` |
 | POST | `/api/health/reset` | `{"id"}` forgets a channel's health baseline (and a pump's coolant baseline), e.g. after replacing the fan; it is learned again |
+| POST | `/api/dustclear` | `{}` runs every controllable fan and pump at 100 % for 60 s, then puts each back to its setting (one never set goes back to auto); `{"cancel": true}` ends it early. Refused while a calibration runs. Seconds left are in `/api/state` `dust_left` |
 | POST | `/api/calibrate` | `{"id"}` starts measuring a fan in the background (a minute or two): duty → rpm from 100 % down, each step read until the speed settles (3–8 s, the median of the last three readings), where it stops and where it restarts. Pumps are refused and AIO fans stay above their floor. Progress is in the channel's `calibrating`, the result in its `calibration` (`table`, `stops_at`, `starts_at`), an error in `calibration_error` |
 | POST | `/api/schedule` | `{"rules": [{"at": "22:00", "preset": "Quiet"}, {"profile": "performance", "preset": "Gaming"}]}` replaces the automatic rules (at most 20). Profiles: `power-saver`, `balanced`, `performance` (power-profiles-daemon). A rule fires when its time is reached or its profile becomes active, never at start-up |
 | DELETE | `/api/presets/<name>` | — |
