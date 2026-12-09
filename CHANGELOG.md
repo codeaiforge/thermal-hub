@@ -8,6 +8,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- Wrong tokens are throttled: after 5 within a minute from one address, it gets 429 for 60 s,
+  doubling up to 15 minutes, logged once per lockout. The dashboard stops polling while it asks
+  for a token, shows "Locked: try again in N s" during a lockout, and the Other PCs card stops
+  polling a PC that refused its token, so neither locks you out by itself (#33)
+
 - Fans the BIOS takes back are taken back: each pass reads the header's mode, on every board,
   not only nct6687d. If the BIOS keeps doing it (3 times in 5 minutes), an alert says so and
   the fan is left to the BIOS until you save a setting; check the BIOS fan settings. For 15 s

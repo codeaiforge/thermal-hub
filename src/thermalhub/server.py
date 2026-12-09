@@ -3,10 +3,13 @@
 """HTTP API + static dashboard. Every /api route except /api/health needs the bearer token."""
 
 import hmac
+import ipaddress
 import json
 import logging
 import mimetypes
 import os
+import threading
+import time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -31,7 +34,45 @@ def wrap_tls(httpd, cert, key):
 SHARED = ("/api/health", "/api/state")
 
 
+class Throttle:
+    """Wrong tokens (#33): after LIMIT from one address within WINDOW s, it gets 429 without its
+    token being checked, for 60 s, doubling each time up to 15 min. A right token resets it.
+    In memory only. Keyed by client(), so clients behind a proxy on this PC are told apart."""
+
+    LIMIT, WINDOW, FIRST, MAX = 5, 60, 60, 900
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.by_ip = {}  # address -> {"fails": [times], "until": time, "next": seconds}
+
+    def wait(self, ip, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            e = self.by_ip.get(ip)
+            return max(0, round(e["until"] - now)) if e else 0
+
+    def failed(self, ip, now=None):
+        """Count a wrong token; returns the lockout in seconds if this one started it, else 0."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            if len(self.by_ip) > 4096:  # ponytail: drop the quiet ones; a smarter LRU if ever needed
+                self.by_ip = {k: v for k, v in self.by_ip.items() if v["until"] > now or v["fails"]}
+            e = self.by_ip.setdefault(ip, {"fails": [], "until": 0, "next": self.FIRST})
+            e["fails"] = [t for t in e["fails"] if now - t < self.WINDOW] + [now]
+            if len(e["fails"]) < self.LIMIT:
+                return 0
+            lock, e["fails"] = e["next"], []
+            e["until"], e["next"] = now + lock, min(self.MAX, lock * 2)
+            return lock
+
+    def ok(self, ip):
+        with self.lock:
+            self.by_ip.pop(ip, None)
+
+
 def make_handler(ctl, cfg):
+    throttle = Throttle()
+
     web_dir = os.path.realpath(cfg["web_dir"])
 
     class Handler(BaseHTTPRequestHandler):
@@ -40,7 +81,7 @@ def make_handler(ctl, cfg):
         def log_message(self, fmt, *args):
             log.debug("%s %s", self.address_string(), fmt % args)
 
-        def _send(self, code, obj=None, body=None, ctype="application/json"):
+        def _send(self, code, obj=None, body=None, ctype="application/json", headers=()):
             if body is None:
                 body = json.dumps(obj).encode()
             self.send_response(code)
@@ -49,10 +90,24 @@ def make_handler(ctl, cfg):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            for k, v in headers:
+                self.send_header(k, v)
             if self.command == "GET" and urlparse(self.path).path in SHARED:
                 self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             self.wfile.write(body)
+
+        def _client(self):
+            """The address wrong tokens are counted by. From a proxy on this PC (tailscale serve,
+            Caddy, nginx) it's the last X-Forwarded-For entry, the one that proxy added: otherwise
+            one guesser behind it would lock everyone out. Only loopback is trusted with it; a
+            remote client sending the header is still counted by its own address."""
+            ip = self.client_address[0]
+            fwd = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+            try:
+                return fwd if fwd and ipaddress.ip_address(ip).is_loopback else ip
+            except ValueError:
+                return ip
 
         def _access(self):
             """ "full", "read" (the optional read-only token: GET routes only) or None."""
@@ -82,9 +137,19 @@ def make_handler(ctl, cfg):
         def _api(self, method, path, query=""):
             if path == "/api/health":
                 return self._send(200, {"ok": True})
+            ip = self._client()
+            wait = throttle.wait(ip)
+            if wait:
+                return self._send(
+                    429, {"error": f"too many wrong tokens: try again in {wait} s"}, headers=[("Retry-After", str(wait))]
+                )
             access = self._access()
             if not access:
+                lock = throttle.failed(ip)
+                if lock:
+                    log.warning("%s: %d wrong tokens; refused for %d s", ip, Throttle.LIMIT, lock)
                 return self._send(401, {"error": "invalid or missing token"})
+            throttle.ok(ip)
             if access == "read" and method != "GET":
                 return self._send(403, {"error": "this is a read-only token: it can view but not change anything"})
             try:

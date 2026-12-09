@@ -142,3 +142,54 @@ def test_other_pcs_read_state_cross_origin_but_never_control(server):
     assert req("/api/state")[0] == 401  # still needs the token
     assert req("/api/channel", "OPTIONS")[0] == 404  # no cross-origin controls
     assert "Access-Control-Allow-Origin" not in req("/api/settings", token=cfg["token"])[1]
+
+
+def test_wrong_tokens_are_throttled(server):
+    """#33: 5 wrong tokens in a minute from one address: 429 with Retry-After, the token not even
+    checked; another address with the right token still gets in."""
+    import http.client
+
+    url, cfg, _ = server
+    for _ in range(5):
+        assert call(url, "/api/state", token="wrong")[0] == 401
+    req = urllib.request.Request(url + "/api/state", headers={"Authorization": "Bearer " + cfg["token"]})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req)
+    assert e.value.code == 429 and 0 < int(e.value.headers["Retry-After"]) <= 60
+    assert call(url, "/api/health")[0] == 200  # still public
+
+    host, port = url[7:].split(":")
+    other = http.client.HTTPConnection(host, int(port), source_address=("127.0.0.2", 0))
+    other.request("GET", "/api/state", headers={"Authorization": "Bearer " + cfg["token"]})
+    assert other.getresponse().status == 200
+
+
+def test_throttle_doubles_and_resets():
+    from thermalhub.server import Throttle
+
+    t = Throttle()
+    assert [t.failed("a", now=i) for i in range(5)] == [0, 0, 0, 0, 60]
+    assert t.wait("a", now=10) == 54 and t.wait("b", now=10) == 0
+    assert [t.failed("a", now=70 + i) for i in range(5)][-1] == 120  # second lockout: twice as long
+    t.ok("a")
+    assert t.wait("a", now=80) == 0
+    assert [t.failed("a", now=100 + i) for i in range(5)][-1] == 60  # reset after a right token
+
+
+def test_throttle_tells_clients_behind_a_local_proxy_apart(server):
+    """tailscale serve connects from loopback and sets X-Forwarded-For to the real client: a guesser
+    behind it must not lock out the owner behind the same proxy."""
+    url, cfg, _ = server
+
+    def get(token, fwd):
+        req = urllib.request.Request(url + "/api/state", headers={"Authorization": "Bearer " + token, "X-Forwarded-For": fwd})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    for _ in range(5):
+        assert get("wrong", "100.64.0.9") == 401
+    assert get(cfg["token"], "100.64.0.9") == 429  # the guesser is locked out
+    assert get(cfg["token"], "100.64.0.2") == 200  # the owner, through the same proxy, is not

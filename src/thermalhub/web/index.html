@@ -493,6 +493,7 @@ async function apply(path, body, okMsg, btn) {
 
 /* ------------------------------------------------------------------ polling */
 async function poll(forceControls = false) {
+  if ($("#tokenOverlay").classList.contains("show")) return; // a refused token isn't retried: wrong tokens get throttled
   try {
     S = await api("/api/state");
     if (DEMO) setConn("warn", "Demo");
@@ -510,7 +511,7 @@ async function poll(forceControls = false) {
     } else updateReadouts();
     refreshPreviews();
   } catch (e) {
-    if (!DEMO) setConn("bad", "Offline");
+    if (!DEMO) setConn("bad", /too many wrong tokens/.test(e.message) ? "Locked: " + e.message.split(": ")[1] : "Offline");
   }
 }
 
@@ -1368,9 +1369,10 @@ $("#presetSave").onclick = async ev => {
 let pcs = []; try { pcs = JSON.parse(store.get("thermalhub.pcs") || "[]"); } catch {}
 const pcSeen = {};  // origin -> {s} or {err}
 async function pollPc(p) {
+  if (pcSeen[p.url]?.refused) return; // not retried until it's added again: wrong tokens get throttled
   try {
     const r = await fetch(p.url + "/api/state", { headers: { Authorization: "Bearer " + p.token }, cache: "no-store", signal: AbortSignal.timeout(4000) });
-    if (r.status === 401) throw new Error("Its token was refused: copy the link again from its Settings");
+    if (r.status === 401 || r.status === 429) { pcSeen[p.url] = { refused: true, err: "Its token was refused: copy the link again from its Settings" }; return; }
     if (!r.ok) throw new Error("error " + r.status);
     pcSeen[p.url] = { s: await r.json() };
   } catch (e) {
@@ -1401,6 +1403,7 @@ $("#pcAdd").onclick = () => {
   const tok = decodeURIComponent(u.hash.match(/token=([^&]+)/)?.[1] || "");
   if (!tok) return toast("That link has no token: copy it from that PC's Settings", true);
   pcs = pcs.filter(p => p.url !== u.origin).concat({ url: u.origin, token: tok });
+  delete pcSeen[u.origin]; // a new link: try it, even if the old one was refused
   store.set("thermalhub.pcs", JSON.stringify(pcs)); $("#pcLink").value = ""; pollPcs();
 };
 

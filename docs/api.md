@@ -5,7 +5,13 @@ except `/api/health` requires `Authorization: Bearer <token>`. The optional read
 works for every GET route; anything else with it returns 403. `/api/state` says which one was
 used in `access` (`full` or `read`). Bodies and responses are JSON. Errors return
 `{"error": "<message>"}` with status 400 (invalid input), 401 (token), 403 (read-only token),
-404 (unknown id), 409 (backend not connected) or 502 (device error).
+404 (unknown id), 409 (backend not connected), 429 (too many wrong tokens) or 502 (device error).
+
+After 5 wrong tokens within a minute from one address, that address gets 429 with `Retry-After`
+for 60 s, without its token being checked; each further lockout doubles, up to 15 minutes, and a
+right token resets the count. Other addresses are not affected. For a proxy on the same PC
+(`tailscale serve`, Caddy, nginx) the client is the last `X-Forwarded-For` entry, so one client
+guessing through it doesn't lock out the others; that header is trusted only from loopback.
 
 ## Read
 
