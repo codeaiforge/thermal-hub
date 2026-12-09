@@ -52,7 +52,7 @@ class HwmonChannel(Channel):
             self.writable, self.note = False, "no manual-mode control on this header"
         elif not (os.access(self.pwm, os.W_OK) and os.access(self.enable, os.W_OK)):
             self.writable, self.note = False, "no write permission (run: sudo thermalhub-setup)"
-        self.modes = ["auto", "fixed", "curve"] if self.writable else ["auto"]
+        self.modes = ["auto", "fixed", "curve", "target"] if self.writable else ["auto"]
 
     def read(self):
         rpm = read_text(self.fan)

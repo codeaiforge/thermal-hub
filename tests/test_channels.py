@@ -502,3 +502,57 @@ def test_dust_clear_cancel(make_controller, hwmon):
     ctl.dust_clear({})
     assert ctl.dust_clear({"cancel": True}) == {"dust_left": 0}
     assert read(f"{hwmon['nct']}/pwm1") == "102"
+
+
+LIQ = "liquid:nzxt-kraken-2023"
+
+
+@pytest.mark.parametrize("feel", ["gentle", "normal", "firm"])
+def test_target_holds_coolant_without_hunting(make_controller, hwmon, feel):
+    """#38: a simulated loop (250 W into 6000 J/K, the radiator 5-45 W/K with fan duty, the sensor
+    60 s behind the coolant, a game adding 100 W at 20 min): the coolant settles at the target and
+    the fan doesn't hunt. Over-eager gains (e.g. kp 60, ki 2) swing 20-100 % here and fail."""
+    ctl = make_controller(with_lc=False)
+    ch = ctl.channels()[NCT2]
+    cfg = ctl.validate(ch, {"mode": "target", "source": LIQ, "target": 34, "feel": feel}, strict=False)
+    T, seen, log = 30.0, 30.0, []
+    ctl.source_value = lambda s: round(seen, 1)
+    for i in range(1200):  # 40 min of 2 s passes
+        ctl._run_target(ch, cfg, now=i * 2.0)
+        duty = int(read(f"{hwmon['nct']}/pwm2")) / 2.55
+        T += ((250 if i < 600 else 350) - (5 + 40 * duty / 100) * (T - 25)) / 6000 * 2
+        seen += (T - seen) * 2 / 60
+        log.append((T, duty))
+    for part in (log[360:600], log[960:]):  # 12-20 min, and 32-40 min after the step
+        assert abs(sum(t for t, _ in part) / len(part) - 34) < 0.6
+        assert max(d for _, d in part) - min(d for _, d in part) <= 8  # no pulsing
+
+
+def test_target_rules(make_controller, hwmon):
+    ctl = make_controller()
+    ch = ctl.channels()[NCT2]
+    for bad in (
+        {"source": "cpu", "target": 60},  # CPU temperature moves too fast for it
+        {"source": LIQ, "target": 70},
+        {"source": LIQ, "target": 34, "feel": "wild"},
+    ):
+        with pytest.raises(ApiError):
+            ctl.validate(ch, {"mode": "target", **bad})
+    cfg = ctl.set_channel({"id": NCT2, "mode": "target", "source": LIQ, "target": 34})
+    assert cfg == {"mode": "target", "source": LIQ, "target": 34.0, "feel": "normal"}
+    ctl.source_value = lambda s: 43.0  # 9 °C over: 100 % at once
+    ctl._run_target(ch, cfg, now=100)
+    assert read(f"{hwmon['nct']}/pwm2") == "255"
+    assert "over its target 34.0 °C, so it runs at 100 %" in ctl.why(ch, cfg)["text"]
+    ctl.source_value = lambda s: None
+    ctl._run_target(ch, cfg, now=102)
+    assert "has no reading, so it runs at 100 %" in ctl.why(ch, cfg)["text"]
+
+
+def test_target_starts_with_a_push_for_the_error(make_controller, hwmon):
+    """Taking over 3 °C above target must raise the duty at once, not creep up from where it was."""
+    ctl = make_controller()
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 50})
+    ctl.source_value = lambda s: 37.0
+    ctl.set_channel({"id": NCT2, "mode": "target", "source": LIQ, "target": 34})
+    assert int(read(f"{hwmon['nct']}/pwm2")) >= round(70 * 2.55)  # 50 % + 8 x 3 °C

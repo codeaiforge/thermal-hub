@@ -57,6 +57,11 @@ RECLAIM_LIMIT = 3  # the BIOS taking a header back this often in RECLAIM_WINDOW 
 RECLAIM_WINDOW = 300
 GRACE = 15  # s after start or resume while sensors and coolers come back
 DUST_SECONDS = 60  # dust clear: every fan and pump at 100 % this long
+SOFTWARE = ("curve", "target")  # modes ThermalHub drives every pass
+# Target (#38): PI on a slow sensor (coolant). (kp: % per °C of error change, ki: % per °C per second,
+# slew: most % per second). Velocity form, clamped, so it can't wind up.
+FEELS = {"gentle": (4.0, 0.02, 1.0), "normal": (8.0, 0.05, 2.0), "firm": (14.0, 0.1, 4.0)}
+TARGET_PANIC = 8  # °C over target: 100 % at once
 
 
 def _hex_ok(c):
@@ -115,6 +120,7 @@ class Controller:
         self.curve_t = {}  # per-channel smoothed temperature (curve "response")
         self.curve_ref = {}  # per-channel temperature of the last duty change (curve "hysteresis")
         self.step_at = {}  # per-channel (duty, monotonic time) of the last pass, for step_up/step_down
+        self.pi = {}  # per-channel (duty, error, monotonic time) of the last Target pass
         self.curve_missing = set()
         self.control = {}  # {channel id: {"by", "since"}}: who last set the channel, for "why this speed"
         self.curve_why = {}  # {channel id: how the last curve pass got its duty}
@@ -350,6 +356,23 @@ class Controller:
             return {"mode": "fixed", "duty": min(int(ch.hw_max), max(self.floor(ch), duty))}
         if mode == "hardware":
             return {"mode": "hardware", "points": self._points(ch, body.get("points"), 0, 100)}
+        if mode == "target":
+            if "curve" not in ch.modes:
+                raise ApiError(f"{ch.label} cannot hold a temperature")
+            src = body.get("source")
+            if not self._slow(src) or (strict and src not in {s["id"] for s in self.sources()}):
+                raise ApiError("a target temperature needs the coolant, or a virtual sensor made from it")
+            lo, hi = (1, 30) if self._is_delta(src) else (20, 60)
+            try:
+                t = round(float(body.get("target")), 1)
+            except (TypeError, ValueError):
+                raise ApiError("target must be a temperature") from None
+            if not lo <= t <= hi:
+                raise ApiError(f"target must be {lo}-{hi} °C")
+            feel = body.get("feel") or "normal"
+            if feel not in FEELS:
+                raise ApiError("feel must be gentle, normal or firm")
+            return {"mode": "target", "source": src, "target": t, "feel": feel}
         if mode == "curve":
             src = body.get("source")
             parts = src[4:].split("|") if isinstance(src, str) and src.startswith(COMBINED) else [src]
@@ -381,7 +404,7 @@ class Controller:
         if self.alerts.pop(f"write:{ch.id}", None) or self.alerts.pop(f"reclaim:{ch.id}", None):
             self.rev += 1
         self.control[ch.id] = {"by": by, "since": round(time.time())}
-        for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why, self.step_at):
+        for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why, self.step_at, self.pi):
             d.pop(ch.id, None)
         if mode == "fixed":
             self._fixed(ch, cfg["duty"])
@@ -389,6 +412,8 @@ class Controller:
             ch.set_hardware(cfg["points"])
         elif mode == "curve":
             self._run_curve(ch, cfg, force=True)
+        elif mode == "target":
+            self._run_target(ch, cfg, force=True)
         elif mode == "auto":
             orig = self.state["hw_original"].get(ch.id)
             if ch.backend in ("hwmon", "nvidia"):
@@ -456,6 +481,42 @@ class Controller:
         self.step_at[ch.id] = (d, now)
         return d
 
+    def _slow(self, src):
+        """Sensors slow enough for a 2 s PI loop: the coolant, or a virtual sensor made from it."""
+        if not isinstance(src, str):
+            return False
+        v = next((v for v in self.state.get("virtual", []) if v["id"] == src), None)
+        return (v["a"] if v else src).startswith("liquid:")
+
+    def _run_target(self, ch, cfg, force=False, now=None):
+        """#38: hold cfg["source"] at cfg["target"] with as little duty as it takes (PI, velocity form:
+        each pass moves the duty by kp·Δerror + ki·error·dt, at most slew %/s, within floor and max).
+        No reading, or TARGET_PANIC °C over the target: 100 % at once."""
+        now = time.monotonic() if now is None else now
+        v = self.source_value(cfg["source"])
+        floor, top = self.floor(ch), int(ch.hw_max)
+        prev = self.pi.get(ch.id)
+        if v is None or v >= cfg["target"] + TARGET_PANIC:
+            u, e = top, None
+        else:
+            e = v - cfg["target"]
+            kp, ki, slew = FEELS[cfg.get("feel", "normal")]
+            if prev is None:  # taking over: from where the fan is, plus the push for today's error
+                u = self.sw_last.get(ch.id, 50) + kp * e
+            else:
+                u0, e0, t0 = prev
+                dt = now - t0
+                du = kp * (e - (e if e0 is None else e0)) + ki * e * dt
+                u = u0 + max(-slew * dt, min(slew * dt, du))
+        u = min(top, max(floor, u))
+        self.pi[ch.id] = (u, e, now)
+        duty = int(round(u))
+        last = self.sw_last.get(ch.id)
+        if force or last is None or abs(duty - last) >= 2 or (duty == top and last != top):
+            self._fixed(ch, duty)
+            self.sw_last[ch.id] = duty
+        self.curve_why[ch.id] = {"source": cfg["source"], "temp": None if v is None else round(v, 1), "duty": self.sw_last[ch.id]}
+
     def _who(self, ch):
         return "the GPU driver" if ch.kind == "gpu" else "the BIOS" if ch.backend == "hwmon" else "the device"
 
@@ -467,7 +528,7 @@ class Controller:
         if aid in self.alerts and now - self.write_fail[ch.id] < WRITE_RETRY:
             return
         try:
-            self._run_curve(ch, cfg, force=aid in self.alerts)
+            (self._run_target if cfg["mode"] == "target" else self._run_curve)(ch, cfg, force=aid in self.alerts)
         except Exception as e:
             if ch.id not in self.write_fail:
                 log.error("%s: curve write failed: %s", ch.id, e)
@@ -524,6 +585,16 @@ class Controller:
             text = "The cooler runs its own curve on liquid temperature, even without ThermalHub"
         elif mode == "fixed":
             text = f"ThermalHub holds it at {cfg['duty']} %"
+        elif mode == "target":
+            w = self.curve_why.get(ch.id) or {}
+            name, f = self._src_label(cfg["source"]), "+.1f" if self._is_delta(cfg["source"]) else ".1f"
+            goal = f"target {cfg['target']:{f}} °C"
+            if w.get("temp") is None:
+                text = f"{name} has no reading, so it runs at 100 %" if w else f"ThermalHub holds {name} at its {goal}"
+            elif w["temp"] >= cfg["target"] + TARGET_PANIC:
+                text = f"{name} is {w['temp']:{f}} °C, {TARGET_PANIC} °C over its {goal}, so it runs at 100 %"
+            else:
+                text = f"{name} is {w['temp']:{f}} °C, {goal} ({cfg.get('feel', 'normal')}) → {w['duty']} %"
         else:
             w = self.curve_why.get(ch.id)
             if not w:
@@ -592,7 +663,7 @@ class Controller:
                 if not ch:
                     continue
                 mode = (self.state["channels"].get(cid) or {}).get("mode")
-                if mode in ("fixed", "curve"):
+                if mode in ("fixed", *SOFTWARE):
                     if ch.backend == "hwmon":
                         ch.original = orig  # keep the real pre-bridge value
                     else:
@@ -1746,7 +1817,7 @@ class Controller:
                     cfg = self.state["channels"].get(ch.id)
                     if self.dust_until and ch in self.dust_chans:
                         continue  # held at 100 % until the dust clear ends
-                    if cfg and cfg.get("mode") == "curve" and ch.id not in self.calibrating:
+                    if cfg and cfg.get("mode") in SOFTWARE and ch.id not in self.calibrating:
                         self._drive(ch, cfg)
                 self._feed_watchdog()
                 self._check_stalls()
@@ -2092,7 +2163,7 @@ class Controller:
                     ch.set_auto(original=orig)
                     self.state["hw_original"].pop(ch.id, None)
                     log.info("%s: handed back to automatic control", ch.id)
-            elif cfg.get("mode") == "curve":
+            elif cfg.get("mode") in SOFTWARE:
                 fb = self._default_for(ch)
                 if fb:
                     ch.set_hardware(self.validate(ch, fb, strict=False)["points"])
@@ -2117,7 +2188,7 @@ class Controller:
         for ch in self.hw.feed(self._lease()):
             cfg = self.state["channels"].get(ch.id)
             aid = f"reclaim:{ch.id}"
-            if not cfg or cfg.get("mode") not in ("fixed", "curve") or ch.id in self.calibrating or aid in self.alerts:
+            if not cfg or cfg.get("mode") not in ("fixed", *SOFTWARE) or ch.id in self.calibrating or aid in self.alerts:
                 continue
             times = [t for t in self.reclaims.get(ch.id, []) if now - t < RECLAIM_WINDOW] + [now]
             if len(times) >= RECLAIM_LIMIT:
@@ -2164,4 +2235,4 @@ class Controller:
     def release_needs_lc(self):
         if self.state.get("clean_stop"):
             return False  # the bridge already released everything on a clean stop
-        return any(cid.startswith("lc:") and cfg.get("mode") == "curve" for cid, cfg in self.state["channels"].items())
+        return any(cid.startswith("lc:") and cfg.get("mode") in SOFTWARE for cid, cfg in self.state["channels"].items())

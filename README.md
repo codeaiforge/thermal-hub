@@ -44,7 +44,8 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
 ## Features
 
 - **Fan modes.** Pumps, AIO fans, motherboard headers and GPU fans support *Auto* (BIOS or
-  driver), *Fixed* and *Curve*. A curve can follow any temperature sensor (CPU, coolant, GPU,
+  driver), *Fixed*, *Curve* and *Target* (hold the coolant at a temperature, with as little fan as
+  it takes: gentle, normal or firm). A curve can follow any temperature sensor (CPU, coolant, GPU,
   NVMe, motherboard), the hottest or average of two, or a virtual sensor (a difference such as
   coolant − case air, or an offset), with optional hysteresis, response
   time, and separate limits on how fast fans speed up and slow down. Supported coolers also offer an *In-cooler curve* stored in the device.

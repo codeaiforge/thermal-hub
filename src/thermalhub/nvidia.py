@@ -27,7 +27,7 @@ class NvChannel(Channel):
         self.taken = False
         self.writable = can_write
         self.note = None if can_write else "control needs ThermalHub to run as root: sudo thermalhub-setup --nvidia-control"
-        self.modes = ["auto", "fixed", "curve"] if can_write else ["auto"]
+        self.modes = ["auto", "fixed", "curve", "target"] if can_write else ["auto"]
 
     def read(self):
         duty = rpm = None

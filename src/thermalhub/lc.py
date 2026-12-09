@@ -91,7 +91,7 @@ class LcChannel(Channel):
         self.ch = ch
         self.prefix = _status_prefix(ch)
         if type(dev.drv).__name__ in HW_CURVE_DRIVERS:
-            self.modes = ["fixed", "curve", "hardware"]
+            self.modes = ["fixed", "curve", "target", "hardware"]
 
     def read(self):
         s = self.dev.status

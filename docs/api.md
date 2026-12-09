@@ -75,6 +75,7 @@ warmer while the CPU is idle; each clears when well back. Baselines are kept in 
 {"id": "lc:nzxt-kraken-2023:pump", "mode": "hardware", "points": [[20, 60], [40, 85], [50, 100]]}
 {"id": "hw:nct6798.nct6798.656:pwm2", "mode": "curve", "source": "cpu", "points": [[40, 25], [85, 100]]}
 {"id": "hw:nct6798.nct6798.656:pwm1", "mode": "curve", "source": "max:cpu|nv:0", "points": [[40, 25], [85, 100]], "hysteresis": 2, "response": 6}
+{"id": "lc:nzxt-kraken-2023:fan", "mode": "target", "source": "liquid:nzxt-kraken-2023", "target": 34, "feel": "normal"}
 {"id": "nv:0:fan0", "mode": "fixed", "duty": 55}
 {"id": "hw:amdgpu.0000:03:00.0:pwm1", "mode": "auto"}
 ```
@@ -88,6 +89,12 @@ Optional per curve: `hysteresis` (0–10 °C) ignores smaller temperature change
 curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of the default;
 `step_up` and `step_down` (0–100 % a second, 0 = no limit) cap how fast the duty may rise and
 fall. A new setting and a sensor with no reading (100 %) are never slowed.
+
+`target` holds a slow sensor at a temperature with as little duty as it takes: the coolant
+(`liquid:…`) or a virtual sensor made from it, never the CPU, which changes too fast. `target` is
+20–60 °C (1–30 on a difference sensor) and `feel` is `gentle`, `normal` (default) or `firm`. It is
+a PI controller run every pass, kept within the channel's floor and maximum, with a limit on how
+fast the duty moves; it runs at 100 % when the sensor has no reading or is 8 °C over the target.
 
 ## Lighting and screen
 

@@ -349,11 +349,11 @@ const demo = (() => {
     for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; return y0 + (y1 - y0) * (x - x0) / (x1 - x0); } return pts[pts.length - 1][1]; };
   const lcModes = { off: [0, 0], fixed: [1, 1], "super-fixed": [1, 40], breathing: [1, 8], fading: [1, 8], pulse: [1, 1], "spectrum-wave": [0, 0], alternating: [2, 2], "starry-night": [1, 1], "rainbow-pulse": [0, 0], "rainbow-flow": [0, 0], "super-rainbow": [0, 0], candle: [0, 1] };
   const CH = [
-    { id: `lc:${KR}:pump`, backend: "liquidctl", group_id: KR, group: "NZXT Kraken 2023", label: "Pump", kind: "pump", modes: ["fixed", "curve", "hardware"], floor: 60, hw_max: 100, rpmK: 28.4 },
-    { id: `lc:${KR}:fan`, backend: "liquidctl", group_id: KR, group: "NZXT Kraken 2023", label: "Radiator fans", kind: "fan", modes: ["fixed", "curve", "hardware"], floor: 20, hw_max: 100, rpmK: 17.2 },
-    ...[1, 2, 3].map(n => ({ id: `hw:${MB}:pwm${n}`, backend: "hwmon", group_id: MB, group: "Motherboard (nct6798)", label: `Header ${n}`, kind: "case", modes: ["auto", "fixed", "curve"], floor: 20, hw_max: 100, rpmK: 14 + n })),
+    { id: `lc:${KR}:pump`, backend: "liquidctl", group_id: KR, group: "NZXT Kraken 2023", label: "Pump", kind: "pump", modes: ["fixed", "curve", "target", "hardware"], floor: 60, hw_max: 100, rpmK: 28.4 },
+    { id: `lc:${KR}:fan`, backend: "liquidctl", group_id: KR, group: "NZXT Kraken 2023", label: "Radiator fans", kind: "fan", modes: ["fixed", "curve", "target", "hardware"], floor: 20, hw_max: 100, rpmK: 17.2 },
+    ...[1, 2, 3].map(n => ({ id: `hw:${MB}:pwm${n}`, backend: "hwmon", group_id: MB, group: "Motherboard (nct6798)", label: `Header ${n}`, kind: "case", modes: ["auto", "fixed", "curve", "target"], floor: 20, hw_max: 100, rpmK: 14 + n })),
     { id: `hw:${MB}:pwm4`, backend: "hwmon", group_id: MB, group: "Motherboard (nct6798)", label: "Header 4", kind: "case", modes: ["auto"], floor: 20, hw_max: 100, rpmK: 0, writable: false, note: "no manual-mode control on this header" },
-    ...[0, 1].map(f => ({ id: `nv:0:fan${f}`, backend: "nvidia", group_id: "nv0", group: "NVIDIA GeForce RTX 3070", label: `GPU fan ${f + 1}`, kind: "gpu", modes: ["auto", "fixed", "curve"], floor: 30, hw_max: 100, rpmK: 0 })),
+    ...[0, 1].map(f => ({ id: `nv:0:fan${f}`, backend: "nvidia", group_id: "nv0", group: "NVIDIA GeForce RTX 3070", label: `GPU fan ${f + 1}`, kind: "gpu", modes: ["auto", "fixed", "curve", "target"], floor: 30, hw_max: 100, rpmK: 0 })),
   ];
   const orgbModes = [
     { name: "Direct", per_led: true, mode_colors: false, colors_min: 0, colors_max: 0, has_speed: false },
@@ -391,6 +391,7 @@ const demo = (() => {
       const t = set?.mode === "curve" ? srcValue(set.source, k => src[k]) : null;
       const why = { text: set?.mode === "fixed" ? `ThermalHub holds it at ${set.duty} %`
         : set?.mode === "curve" ? (t == null ? "The sensor has no reading, so it runs at 100 %" : `${srcShort(set.source) || "The sensor"} is ${t.toFixed(1)} °C → ${Math.round(duty)} % on the curve`)
+        : set?.mode === "target" ? `${srcShort(set.source) || "The coolant"} is ${(+src[set.source] || 34).toFixed(1)} °C, target ${(+set.target).toFixed(1)} °C (${set.feel}) → ${Math.round(duty)} %`
         : set?.mode === "hardware" ? "The cooler runs its own curve on liquid temperature, even without ThermalHub"
         : c.kind === "gpu" ? "The GPU driver controls it" : "The BIOS controls it" };
       const health = c.kind === "gpu" && !duty ? null : c.kind === "pump" ? { status: "ok", text: `${rpm} rpm at ${Math.round(duty)} % duty, baseline ${rpm} rpm (as when it was new). Coolant at idle 30 °C, baseline 30 °C.` }
@@ -755,13 +756,16 @@ function curveEditor({ points, domain, floor, color, now, onChange, delta = fals
 }
 
 /* ------------------------------------------------------------------ fan / pump channels */
-const MODE_LABEL = { auto: "Auto", fixed: "Fixed", curve: "Curve", hardware: "In-cooler curve" };
+const MODE_LABEL = { auto: "Auto", fixed: "Fixed", curve: "Curve", target: "Target", hardware: "In-cooler curve" };
 const MODE_NOTE = {
   auto: "The BIOS or GPU driver controls this fan.",
   fixed: "Stays at this duty until changed.",
   curve: "Run by ThermalHub every 2 s. Goes to 100% if the sensor disappears; handed back safely when ThermalHub stops.",
+  target: "ThermalHub uses as little fan as it takes to hold the coolant there. 100% if the sensor disappears or the coolant gets 8 °C over.",
   hardware: "Stored in the cooler and follows coolant temperature — runs even if ThermalHub stops.",
 };
+// Target (#38) only on slow sensors: the coolant, or a virtual sensor made from it. The CPU changes too fast.
+const slowSources = () => (S?.sources || []).filter(s => isLiquid(s.id) || (s.kind === "virtual" && isLiquid(s.a)));
 const openRows = new Set();
 const srcById = id => (S?.sources || []).find(s => s.id === id);
 const srcShort = id => { const c = COMB(id); const one = i => (srcById(i)?.label || i).split(" · ")[0];
@@ -794,6 +798,9 @@ function editState(ch) {
     resp: s.response || 0,
     up: s.step_up || 0,
     down: s.step_down || 0,
+    tsrc: s.mode === "target" ? s.source : slowSources()[0]?.id,
+    target: s.mode === "target" ? s.target : null,
+    feel: s.feel || "normal",
     curves: {},
     seed: s,
   };
@@ -810,11 +817,25 @@ function curvePoints(ch, e) {
 function channelEditor(ch, rerender) {
   const e = editState(ch);
   const box = el("div");
-  if (ch.modes.length > 1) box.append(el("div", { class: "seg" }, ch.modes.map(m => el("button", { class: e.mode === m ? "on" : "", onclick: () => { e.mode = m; rerender(); } }, MODE_LABEL[m] || m))));
+  const modes = ch.modes.filter(m => m !== "target" || slowSources().length);
+  if (modes.length > 1) box.append(el("div", { class: "seg" }, modes.map(m => el("button", { class: e.mode === m ? "on" : "", onclick: () => { e.mode = m; rerender(); } }, MODE_LABEL[m] || m))));
   if (e.mode === "fixed") {
     const num = el("span", { class: "num" }, Math.max(ch.floor, e.duty) + "%");
     box.append(el("div", { class: "row" }, el("label", {}, "Duty"),
       el("input", { type: "range", min: ch.floor, max: ch.hw_max || 100, value: Math.max(ch.floor, e.duty), oninput: ev => { e.duty = +ev.target.value; num.textContent = e.duty + "%"; } }), num));
+  } else if (e.mode === "target") {
+    const delta = isDelta(e.tsrc);
+    e.target ??= delta ? 8 : 34;
+    box.append(
+      el("div", { class: "row" }, el("label", {}, "Hold"), el("select", { onchange: ev => {
+        const was = isDelta(e.tsrc); e.tsrc = ev.target.value;
+        if (isDelta(e.tsrc) !== was) e.target = isDelta(e.tsrc) ? 8 : 34;  // a difference is a few degrees
+        rerender();
+      } }, slowSources().map(s => el("option", { value: s.id, selected: s.id === e.tsrc }, `${s.label}${s.value != null ? ` — ${s.how === "diff" ? dDeg(s.value) : tC(s.value)}°` : ""}`)))),
+      el("div", { class: "row" }, el("label", {}, "at"), el("span", {}, delta ? tInput(e.target, 1, 30, "Target", v => (e.target = v), true) : tInput(e.target, 20, 60, "Target", v => (e.target = v)), " " + U())),
+      el("div", { class: "row" }, el("label", {}, "Feel"), el("div", { class: "seg", style: "margin:0" }, [["gentle", "Gentle"], ["normal", "Normal"], ["firm", "Firm"]].map(([f, t]) =>
+        el("button", { class: e.feel === f ? "on" : "", title: { gentle: "Slow, quiet changes; drifts a little further under a sudden load", normal: "Balanced", firm: "Reacts fastest; the fan moves more" }[f], onclick: () => { e.feel = f; rerender(); } }, t)))),
+      el("p", { class: "hint" }, "Coolant only: the CPU changes too fast to hold steady this way, so a curve suits it better."));
   } else if (e.mode === "curve" || e.mode === "hardware") {
     if (e.mode === "curve") {
       const c = COMB(e.source) || { how: "max", ids: [e.source] };
@@ -851,6 +872,7 @@ function channelEditor(ch, rerender) {
     if (e.mode === "fixed") body.duty = Math.max(ch.floor, e.duty);
     if (e.mode === "curve") { body.source = e.source; body.points = curvePoints(ch, e); body.hysteresis = e.hyst; body.response = e.resp; body.step_up = e.up; body.step_down = e.down; }
     if (e.mode === "hardware") body.points = curvePoints(ch, e);
+    if (e.mode === "target") Object.assign(body, { source: e.tsrc, target: e.target, feel: e.feel });
     delete edits[ch.id];
     apply("/api/channel", body, `${ch.label}: ${MODE_LABEL[e.mode].toLowerCase()}`, ev.target);
   } }, "Apply");

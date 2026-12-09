@@ -8,6 +8,13 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- **Target** mode: hold the coolant at a temperature (for example 34 °C) with as little fan as
+  it takes, set as **gentle**, **normal** or **firm** instead of control gains. Coolant only, or
+  a virtual sensor made from it: the CPU changes too fast for it. A PI controller within the
+  fan's floor and maximum, with a limit on how fast it moves, that can't wind up; 100 % when the
+  sensor has no reading or the coolant is 8 °C over. Tested against a simulated loop with a
+  lagging sensor and a sudden extra load (#38)
+
 - **Virtual sensors**: a sensor made from others, kept in the state file and usable like any
   sensor (curves, lighting, pump screen, history, MQTT, metrics). A **difference** (A − B, e.g.
   coolant − case air: delta-T for radiator fans) or an **offset** (A + n °C, for a sensor that

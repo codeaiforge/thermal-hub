@@ -21,7 +21,7 @@ class Channel:
         self.kind = kind  # pump | fan | case | gpu
         self.hw_min = hw_min
         self.hw_max = hw_max
-        self.modes = ["fixed", "curve"]
+        self.modes = ["fixed", "curve", "target"]
         self.writable = True
         self.note = None
         self.hardware_domain = (20, 60)  # liquid temperature range for "hardware" curves
