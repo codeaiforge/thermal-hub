@@ -69,6 +69,7 @@ def make_controller(hwmon, cfg):
 
     def make(with_lc=True):
         ctl = Controller(cfg, liquidctl.find_liquidctl_devices, with_lc=with_lc)
+        ctl.grace_until = float("-inf")  # tests start past the startup grace (#32)
         ctl.start_static()
         if with_lc:
             ctl.connect_lc()

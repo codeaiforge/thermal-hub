@@ -52,6 +52,9 @@ STALL_SECONDS = 10  # 0 rpm for this long counts as a stall
 STALL_MIN_DUTY = 30  # fans may stop on purpose below this (zero-rpm modes); pumps never may
 WRITE_GIVEUP = 10  # s of failed writes before a fan is handed back (as fan2go does)
 WRITE_RETRY = 60  # s between tries once handed back
+RECLAIM_LIMIT = 3  # the BIOS taking a header back this often in RECLAIM_WINDOW s: stop fighting it
+RECLAIM_WINDOW = 300
+GRACE = 15  # s after start or resume while sensors and coolers come back
 
 
 def _hex_ok(c):
@@ -83,6 +86,11 @@ def migrate_v1(st):
     return st
 
 
+def _slept():
+    """Seconds spent suspended since boot: CLOCK_BOOTTIME counts them, CLOCK_MONOTONIC does not."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+
 class Controller:
     def __init__(self, cfg, find_devices, with_lc=True):
         self.cfg = cfg
@@ -109,6 +117,9 @@ class Controller:
         self.curve_why = {}  # {channel id: how the last curve pass got its duty}
         self.spun = set()  # channels seen spinning: empty headers (always 0 rpm) never alert
         self.stall_since = {}
+        self.reclaims = {}  # {channel id: monotonic times the BIOS took it back}
+        self.grace_until = time.monotonic() + GRACE
+        self.slept = _slept()
         self.write_fail = {}  # {channel id: monotonic time of the first failed write, or of the last retry}
         self.alerts = {}
         self.readings = {}  # {channel id: {"rpm", "duty"}} from the last poll
@@ -295,7 +306,8 @@ class Controller:
     def _apply(self, ch, cfg, by="restored from saved settings"):
         mode = cfg.get("mode")
         self.write_fail.pop(ch.id, None)  # a new setting starts the write-failure count again
-        if self.alerts.pop(f"write:{ch.id}", None):
+        self.reclaims.pop(ch.id, None)
+        if self.alerts.pop(f"write:{ch.id}", None) or self.alerts.pop(f"reclaim:{ch.id}", None):
             self.rev += 1
         self.control[ch.id] = {"by": by, "since": round(time.time())}
         for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why):
@@ -333,6 +345,8 @@ class Controller:
     def _run_curve(self, ch, cfg, force=False):
         v = self.source_value(cfg["source"])
         why = {"source": cfg["source"], "temp": None if v is None else round(v, 1)}
+        if v is None and ch.id in self.sw_last and time.monotonic() < self.grace_until:
+            return  # just resumed: hold the last duty while the sensor comes back
         if v is None:
             duty = 100
             self.curve_t.pop(ch.id, None)
@@ -406,6 +420,9 @@ class Controller:
         out = {"mode": mode, **self.control.get(ch.id, {})}
         if ch.id in self.calibrating:
             text = "Calibrating: ThermalHub is stepping the fan through its speeds"
+        elif f"reclaim:{ch.id}" in self.alerts:
+            who = self._who(ch)
+            text = f"{who[0].upper()}{who[1:]} keeps taking it back, so it controls it; save a setting to try again"
         elif f"write:{ch.id}" in self.alerts:
             who = self._who(ch)
             text = f"Writes to it fail, so {who} controls it; ThermalHub tries again each minute"
@@ -1350,6 +1367,8 @@ class Controller:
                 continue  # no tachometer, or deliberately stopped by a calibration
             if rpm > 0:
                 self.spun.add(ch.id)
+            if now < self.grace_until:
+                continue  # just started or resumed: fans may still be spinning up
             if rpm == 0 and ch.id in self.spun and (ch.kind == "pump" or (duty or 0) >= STALL_MIN_DUTY):
                 since = self.stall_since.setdefault(ch.id, now)
                 if ch.id not in self.alerts and now - since >= STALL_SECONDS:
@@ -1553,7 +1572,13 @@ class Controller:
     def loop(self):
         while not self.stop.is_set():
             sd_notify("WATCHDOG=1")  # from this loop, not a thread: a stuck pass stops the pings (#29)
-            if self.lc.failed and time.monotonic() - self.last_connect > 60:
+            slept = _slept()
+            if slept - self.slept > 5:
+                log.info("resumed from suspend: %d s for sensors and coolers to come back", GRACE)
+                self.grace_until = time.monotonic() + GRACE
+            self.slept = slept
+            retry = 5 if time.monotonic() < self.grace_until else 60
+            if self.lc.failed and time.monotonic() - self.last_connect > retry:
                 log.info("retrying devices that failed to connect")
                 self.need_reconnect = True
             if self.need_reconnect:
@@ -1921,18 +1946,39 @@ class Controller:
         """Seconds the fan driver waits for a renewal: four missed poll passes, at least 30 s."""
         return min(300, max(30, round(4 * self.cfg["poll_interval"])))
 
-    def _feed_watchdog(self):
-        """Renew the fan driver's lease (see hwmon.py); take back headers it gave to the BIOS."""
+    def _feed_watchdog(self, now=None):
+        """Renew the fan driver's lease (see hwmon.py) and take back headers the BIOS took: after
+        resume, a lapsed lease, or firmware that reclaims them (#32). The third time in
+        RECLAIM_WINDOW raises an alert and leaves the header to the BIOS until a new setting."""
         if not self.hw:
             return
+        now = time.monotonic() if now is None else now
         for ch in self.hw.feed(self._lease()):
             cfg = self.state["channels"].get(ch.id)
-            if cfg and cfg.get("mode") in ("fixed", "curve") and ch.id not in self.calibrating:
-                log.warning("%s: the fan driver's watchdog handed it to the BIOS; taking it back", ch.id)
-                try:
-                    self._apply(ch, cfg, "taken back from the BIOS after the driver's watchdog")
-                except Exception as e:
-                    log.error("%s: %s", ch.id, e)
+            aid = f"reclaim:{ch.id}"
+            if not cfg or cfg.get("mode") not in ("fixed", "curve") or ch.id in self.calibrating or aid in self.alerts:
+                continue
+            times = [t for t in self.reclaims.get(ch.id, []) if now - t < RECLAIM_WINDOW] + [now]
+            if len(times) >= RECLAIM_LIMIT:
+                a = {
+                    "id": aid,
+                    "kind": "reclaim",
+                    "since": time.time(),
+                    "message": f"The BIOS keeps taking {ch.label} ({ch.group}) back ({len(times)} times in "
+                    f"{RECLAIM_WINDOW // 60} minutes), so it controls it now. Check the BIOS fan settings; "
+                    "save a setting to try again.",
+                }
+                self.alerts[aid] = a
+                log.warning("%s", a["message"])
+                self._notify({**a, "state": "alert"})
+                self.rev += 1
+                continue
+            log.warning("%s: the BIOS took it back; taking it back", ch.id)
+            try:
+                self._apply(ch, cfg, "taken back from the BIOS")
+            except Exception as e:
+                log.error("%s: %s", ch.id, e)
+            self.reclaims[ch.id] = times  # after _apply, which starts a new setting's count
 
     def release(self, clean=False):
         """Leave every channel safe without this process. Used on stop and by --release."""

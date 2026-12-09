@@ -111,9 +111,9 @@ class HwmonBackend:
 
     def feed(self, seconds):
         """Renew the lease on chips where we control a header and end it where we control none.
-        Called once per main-loop pass, so a stuck loop lets it run out. Returns the headers found
-        back in automatic mode while we should control them (the lease ran out during a pause)."""
-        lapsed = []
+        Called once per main-loop pass, so a stuck loop lets it run out. Returns the headers, on any
+        chip, found out of manual mode while we should control them: the lease ran out during a
+        pause, or the BIOS/EC took them back (after resume, or on its own)."""
         for d, chans in self._chips().items():
             taken = [c for c in chans if c.original is not None]
             try:
@@ -123,8 +123,7 @@ class HwmonBackend:
                 if self.watchdog_error is None:
                     log.warning("%s: cannot renew the fan-control watchdog: %s", d, e)
                 self.watchdog_error = str(e)
-            lapsed += [c for c in taken if c.mode_now() != 1]
-        return lapsed
+        return [c for c in self.channels_ if c.original is not None and c.mode_now() not in (1, None)]
 
     def disarm(self):
         """End every lease; call after the headers were handed back."""

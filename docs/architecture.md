@@ -41,7 +41,13 @@ Every `poll_interval` seconds (default 2) the controller samples system metrics,
 liquidctl device, refreshes temperature sources and smooths them (fast rise, slow fall), then
 evaluates each `curve` channel and writes only when the duty changes by ≥ 2 points. A channel whose
 writes keep failing for 10 s is handed back (as on stop), raises a `write` alert and is tried
-again each minute; the alert clears once a write works or the channel gets a new setting. It then
+again each minute; the alert clears once a write works or the channel gets a new setting.
+Each pass also reads back `pwmN_enable` of every header ThermalHub controls: one the BIOS/EC put
+back in automatic mode (after resume, or on its own) is taken back; the third time in 5 minutes
+raises a `reclaim` alert and leaves it to the BIOS until a new setting. For 15 s after start or
+resume (`CLOCK_BOOTTIME` jumping ahead of `CLOCK_MONOTONIC`), stall checks wait, a curve whose
+sensor has no reading yet holds its last duty, and coolers that failed to open are retried every
+5 s instead of 60 s. It then
 checks every tachometer for stalls, stores a history sample every 10 s (24 h in memory, also
 published over MQTT when enabled) and fires preset rules whose time or power profile has just
 been reached. A pump screen on Sensors is redrawn when its carousel page turns or a shown

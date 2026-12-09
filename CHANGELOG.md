@@ -8,6 +8,12 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- Fans the BIOS takes back are taken back: each pass reads the header's mode, on every board,
+  not only nct6687d. If the BIOS keeps doing it (3 times in 5 minutes), an alert says so and
+  the fan is left to the BIOS until you save a setting; check the BIOS fan settings. For 15 s
+  after start or resume, stall alerts wait, a curve whose sensor isn't back holds its speed
+  instead of jumping to 100 %, and a cooler that didn't open is retried every 5 s (#32)
+
 - A fan or pump whose writes keep failing (a driver reloaded, a cooler dropped off) is handed
   back to the BIOS or the device after 10 s, with an alert in the banner, webhook and MQTT. Its
   card says why. ThermalHub tries it again each minute and clears the alert once writes work.

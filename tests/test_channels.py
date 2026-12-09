@@ -375,3 +375,62 @@ def test_failed_change_goes_back_to_the_previous_setting(make_controller, hwmon)
         ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 40})
     assert read(f"{hwmon['nct']}/pwm2_enable") == "5"
     ch.pwm = good
+
+
+def test_bios_reclaim_taken_back_then_alert(make_controller, hwmon):
+    """#32: a header the BIOS takes back (no driver watchdog on this chip) is taken back; the third
+    time in 5 minutes raises an alert and leaves it to the BIOS until a new setting."""
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})
+    en = f"{hwmon['nct']}/pwm1_enable"
+
+    def bios():
+        with open(en, "w") as f:
+            f.write("5")
+
+    bios()
+    ctl._feed_watchdog(now=0)
+    assert read(en) == "1" and f"reclaim:{NCT1}" not in ctl.alerts
+    bios()
+    ctl._feed_watchdog(now=60)
+    assert read(en) == "1"
+    bios()
+    ctl._feed_watchdog(now=120)
+    assert read(en) == "5"  # third time: stop fighting
+    assert ctl.alerts[f"reclaim:{NCT1}"]["kind"] == "reclaim"
+    assert "keeps taking it back" in ctl.why(ctl.channels()[NCT1], ctl.state["channels"][NCT1])["text"]
+    ctl._feed_watchdog(now=130)
+    assert read(en) == "5"
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 40})  # a new setting tries again
+    assert read(en) == "1" and f"reclaim:{NCT1}" not in ctl.alerts
+
+
+def test_resume_grace_holds_curves(make_controller, hwmon):
+    import thermalhub.controller as c
+
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [80, 100]]})
+    duty = read(f"{hwmon['nct']}/pwm2")
+    ctl.state["channels"][NCT2]["source"] = "hwt:gone:temp9"  # its sensor isn't back yet
+    ch, cfg = ctl.channels()[NCT2], ctl.state["channels"][NCT2]
+    ctl.grace_until = c.time.monotonic() + 15  # as the loop sets it after a resume
+    ctl._run_curve(ch, cfg)
+    assert read(f"{hwmon['nct']}/pwm2") == duty  # held, not 100 %
+    ctl.grace_until = float("-inf")
+    ctl._run_curve(ch, cfg)
+    assert read(f"{hwmon['nct']}/pwm2") == "255"
+
+
+def test_stall_alert_after_the_grace(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 80})
+    ctl.grace_until = 15
+    ctl._check_stalls(now=1)  # spinning, seen during the grace
+    with open(f"{hwmon['nct']}/fan2_input", "w") as f:
+        f.write("0")
+    ctl._check_stalls(now=5)
+    ctl._check_stalls(now=14)
+    assert NCT2 not in ctl.alerts  # still in the grace
+    ctl._check_stalls(now=16)
+    ctl._check_stalls(now=26)
+    assert ctl.alerts[NCT2]["kind"] == "stall"
