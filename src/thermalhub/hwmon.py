@@ -27,6 +27,8 @@ log = logging.getLogger("thermalhub.hwmon")
 # nct6687 (out-of-tree nct6687d driver) refuses 5; prefixes are tried in order, so it comes first.
 AUTO_ENABLE = {"amdgpu": 2, "nct6687": 2, "nct": 5, "it87": 2, "it8": 2, "f71": 2, "w83": 2, "dell_smm": 2}
 MOTHERBOARD_PREFIXES = ("nct", "it87", "it8", "f71", "w83", "asus", "gigabyte", "dell", "thinkpad")
+# Header names for drivers that know them but export no fanN_label (nct6687d: MSI boards)
+HEADER_NAMES = {"nct6687": ["CPU Fan", "Pump Fan"] + [f"System Fan {i}" for i in range(1, 7)]}
 
 
 def _auto_value(chip):
@@ -152,8 +154,9 @@ class HwmonBackend:
             for p in sorted(pwms, key=natural_key):
                 n = int(os.path.basename(p)[3:])
                 label = read_text(os.path.join(path, f"fan{n}_label"))
+                names = HEADER_NAMES.get(chip, [])
                 if not label:
-                    label = "GPU fan" if kind == "gpu" else f"Header {n}"
+                    label = "GPU fan" if kind == "gpu" else names[n - 1] if n <= len(names) else f"Header {n}"
                 out.append(HwmonChannel(path, chip, key, n, group, label, kind))
         self.channels_ = out
         if out:

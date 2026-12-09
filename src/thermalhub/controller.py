@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.request
 
+from . import health
 from .history import STEP as HISTORY_STEP
 from .history import History, prometheus
 from .hwmon import HwmonBackend
@@ -109,6 +110,8 @@ class Controller:
         self.alerts = {}
         self.readings = {}  # {channel id: {"rpm", "duty"}} from the last poll
         self.history = History()
+        self.health = health.Health(self.state["health"])
+        self.health_saved = time.monotonic()
         self.clock = None  # last "HH:MM" seen by the scheduler
         self.last_preset = None
         self.calibrating = {}  # {channel id: progress text} while a calibration runs
@@ -140,6 +143,7 @@ class Controller:
             "hw_original": {},
             "schedule": [],
             "calibration": {},
+            "health": {},
         }
         try:
             with open(self.cfg["state_file"]) as f:
@@ -152,6 +156,7 @@ class Controller:
             st.setdefault(k, {})
         st.setdefault("schedule", [])
         st.setdefault("calibration", {})
+        st.setdefault("health", {})
         st["signal"] = {**SIGNAL, **st.get("signal", {})}
         return migrate_v1(st)
 
@@ -568,8 +573,9 @@ class Controller:
             return "Test"
         if not sig["enabled"]:
             return None
-        if sig["stall"] and self.alerts:
-            return next(iter(self.alerts.values()))["message"]
+        stalls = [a for a in self.alerts.values() if a["kind"] == "stall"]
+        if sig["stall"] and stalls:
+            return stalls[0]["message"]
         lost = [f["name"] for f in self.lc.failed] + sorted(self.lc_seen - set(self.lc.devices))
         if sig["lost"] and lost:
             return f"Device lost: {', '.join(lost)}"
@@ -1135,6 +1141,7 @@ class Controller:
                     or ({"mode": "auto"} if "auto" in ch.modes else None)
                 )
                 d["why"] = self.why(ch, d["setting"])
+                d["health"] = self._health_of(ch)
                 chans.append(d)
             return {
                 "ok": True,
@@ -1251,6 +1258,7 @@ class Controller:
                 except Exception as e:
                     log.error("%s: restore after calibration failed: %s", ch.id, e)
                 if not error:
+                    self.health.seed(ch.id, table, time.time())
                     self.state["calibration"][ch.id] = {
                         "table": table,
                         "stops_at": stop,
@@ -1303,6 +1311,130 @@ class Controller:
                     log.info("%s: spinning again", ch.id)
                     self._notify({**a, "state": "cleared", "message": f"Spinning again: {ch.label} ({ch.group})"})
                     self.rev += 1
+
+    # ------------------------------------------------------------------ cooling health
+    def _coolant(self, ch):
+        """The liquid source of the cooler a pump belongs to, or None."""
+        if ch.kind != "pump" or ch.backend != "liquidctl":
+            return None
+        sid = f"liquid:{ch.id.split(':')[1]}"
+        return sid if sid in self.src_values else None
+
+    def _check_health(self, now=None):
+        """Feed the health baselines (see health.py) and raise or clear their alerts."""
+        now = time.time() if now is None else now
+        chans = self.channels()
+        stored = False
+        for cid, r in self.readings.items():
+            ch = chans.get(cid)
+            if ch is None or cid in self.calibrating:
+                self.health.steady.pop(cid, None)
+                continue
+            stored |= self.health.add(cid, r.get("duty"), r.get("rpm"), now)
+            liquid = self._coolant(ch)
+            if liquid:
+                cpu = self.sysmon.data.get("cpu_total")
+                stored |= self.health.add_idle(f"coolant:{liquid}", self.src_values.get(liquid), cpu, now)
+        if not stored:
+            return
+        for ch in chans.values():
+            for key, bad, msg in self._health_judged(ch):
+                aid = f"health:{key}"
+                if bad is True and aid not in self.alerts:
+                    a = {"id": aid, "kind": "health", "since": now, "message": msg}
+                    self.alerts[aid] = a
+                    log.warning("%s", msg)
+                    self._notify({**a, "state": "alert"})
+                    self.rev += 1
+                elif bad is False and aid in self.alerts:
+                    self.alerts.pop(aid)
+                    log.info("%s: back to its baseline", key)
+                    self._notify(
+                        {"id": aid, "kind": "health", "state": "cleared", "message": f"Back to normal: {ch.label} ({ch.group})"}
+                    )
+                    self.rev += 1
+        if time.monotonic() - self.health_saved >= 600:  # baselines change slowly: save every 10 min
+            self.health_saved = time.monotonic()
+            try:
+                self.save()
+            except OSError as e:
+                log.error("could not save state: %s", e)
+
+    def _health_judged(self, ch):
+        """[(key, bad, sentence)] for a channel (and a pump's coolant): bad is True past the alert
+        threshold, False once well back from it, None in between or while learning."""
+        out = []
+        st = self.health.status(ch.id)
+        if st and "change" in st:
+            limit = health.SLOWER.get(ch.kind, health.SLOWER_DEFAULT)
+            slower = -st["change"]
+            what = "Pump" if ch.kind == "pump" else "Fan"
+            hint = (
+                "Check the pump's power cable; a pump that keeps slowing down is failing."
+                if ch.kind == "pump"
+                else "Clean the fan and its dust filter; if it stays slow, the fan is wearing out."
+            )
+            msg = (
+                f"{what} {slower:.0%} slower than its baseline: {ch.label} ({ch.group}) turns "
+                f"{st['recent']:.0f} rpm at {st['step']} % duty, was {st['base']:.0f} rpm. {hint}"
+            )
+            out.append((ch.id, True if slower >= limit else False if slower < limit * health.CLEAR else None, msg))
+        liquid = self._coolant(ch)
+        cst = self.health.status(f"coolant:{liquid}") if liquid else None
+        if cst and "change" in cst:
+            warmer = cst["change"]
+            msg = (
+                f"Coolant {warmer:.0f} °C warmer at idle than its baseline: {cst['recent']:.0f} °C, was "
+                f"{cst['base']:.0f} °C. Clean the radiator and check the pump; a warmer room also raises it."
+            )
+            out.append(
+                (
+                    f"coolant:{liquid}",
+                    True if warmer >= health.WARMER else False if warmer < health.WARMER * health.CLEAR else None,
+                    msg,
+                )
+            )
+        return out
+
+    def _health_of(self, ch):
+        """The dashboard's health line for a channel: {"status", "text"} or None (no speed sensor)."""
+        st = self.health.status(ch.id)
+        if st is None and ch.id not in self.spun:
+            return None  # no speed sensor, or an empty header that never turned
+        parts, status = [], "learning"
+        if not st or "learning" in st:
+            n = st["learning"] if st else 0
+            parts.append(f"Learning what's normal: {n} of {health.BASE_N + health.RECENT_N} minutes at a steady speed.")
+        else:
+            status = "ok"
+            slower = -st["change"]
+            if any(a == f"health:{ch.id}" for a in self.alerts):
+                status = "drift"
+            parts.append(
+                f"{st['recent']:.0f} rpm at {st['step']} % duty, baseline {st['base']:.0f} rpm"
+                + (f" ({slower:.0%} slower)." if slower >= 0.03 else " (as when it was new)." if abs(slower) < 0.03 else ".")
+            )
+        liquid = self._coolant(ch)
+        cst = self.health.status(f"coolant:{liquid}") if liquid else None
+        if cst and "change" in cst:
+            if f"health:coolant:{liquid}" in self.alerts:
+                status = "drift"
+            parts.append(f"Coolant at idle {cst['recent']:.0f} °C, baseline {cst['base']:.0f} °C.")
+        return {"status": status, "text": " ".join(parts)}
+
+    def reset_health(self, body):
+        """{"id": channel id}: forget its baseline (and its coolant's), e.g. after replacing the fan."""
+        with self.lock:
+            ch = self.channels().get(body.get("id"))
+            if not ch:
+                raise ApiError(f"unknown channel '{body.get('id')}'", 404)
+            keys = [ch.id] + ([f"coolant:{self._coolant(ch)}"] if self._coolant(ch) else [])
+            for k in keys:
+                self.health.reset(k)
+                self.alerts.pop(f"health:{k}", None)
+            self.rev += 1
+            self.save()
+        return {"reset": keys}
 
     def current_values(self):
         vals = {f"temp:{k}": v for k, v in self.src_values.items()}
@@ -1390,6 +1522,7 @@ class Controller:
                             log.error("%s: curve write failed: %s", ch.id, e)
                 self._feed_watchdog()
                 self._check_stalls()
+                self._check_health()
                 self._record()
                 self._run_schedule()
                 self._run_lighting()

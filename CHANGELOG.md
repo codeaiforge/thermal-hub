@@ -6,6 +6,22 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Cooling health**: each fan and pump learns its own baseline, its rpm at each duty, and the
+  dashboard shows how it compares. A fan that turns 15 % slower than its baseline (a pump 10 %),
+  or coolant that idles 6 °C warmer, raises an alert in the banner, the webhook and MQTT, with a
+  suggestion (clean the filters, check the pump). Baselines survive restarts and upgrades;
+  Reset learns again after replacing a fan (#22).
+
+### Fixed
+
+- The demo dashboard (opened without a ThermalHub service) stayed on "Connecting…" since 0.5.0.
+- MSI boards with the nct6687d driver show the header names (CPU Fan, Pump Fan, System Fan 1–6)
+  instead of Header 1–8.
+- The fan driver setup installs is also built for kernels already installed but not yet booted,
+  and setup rebuilds it if a kernel lacks it, instead of falling back to the read-only nct6683.
+
 ## [0.5.0] — 2026-12-08
 
 Cooling insight and safety: each fan explains its speed, the lights and the pump screen show

@@ -36,7 +36,7 @@ every other route; in Prometheus use `authorization: {credentials: <token>}` in 
 `/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
 note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl
 devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `settings`,
-`presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active stall alerts: id, kind, message, since) and `rev`
+`presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active alerts: id, kind `stall` or `health`, message, since) and `rev`
 (increments whenever settings or alerts change).
 
 Each channel's `why` says why it runs at its speed: `text` (the sentence the dashboard shows),
@@ -45,6 +45,13 @@ and the Unix time). On a curve it also has `source`, `temp` (the smoothed readin
 the response time), `used` (after hysteresis), `curve` (the duty the curve gives), `target`
 (after the floor and maximum) and `duty` (what was sent: changes under 2 % are skipped).
 `temp` is null when the sensor has no reading and the channel runs at 100 %.
+
+Each channel's `health` (null without a speed sensor) compares it with its own baseline: `status`
+is `learning`, `ok` or `drift`, and `text` says how. Every minute a channel holds a steady duty
+gives one sample of its rpm at that duty, in 5 % steps; the first 20 make the baseline (a
+calibration also seeds it), and after 20 more a slow average is compared with it. A fan 15 % slower
+(a pump 10 %) than its baseline raises a `health` alert, and so does a pump's coolant running 6 °C
+warmer while the CPU is idle; each clears when well back. Baselines are kept in the state file.
 
 ## Fans and pumps
 
@@ -83,6 +90,7 @@ curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of
 |---|---|---|
 | POST | `/api/presets` | `{"name"}` — save current settings |
 | POST | `/api/presets/apply` | `{"name"}` |
+| POST | `/api/health/reset` | `{"id"}` forgets a channel's health baseline (and a pump's coolant baseline), e.g. after replacing the fan; it is learned again |
 | POST | `/api/calibrate` | `{"id"}` starts measuring a fan in the background (a minute or two): duty → rpm from 100 % down, each step read until the speed settles (3–8 s, the median of the last three readings), where it stops and where it restarts. Pumps are refused and AIO fans stay above their floor. Progress is in the channel's `calibrating`, the result in its `calibration` (`table`, `stops_at`, `starts_at`), an error in `calibration_error` |
 | POST | `/api/schedule` | `{"rules": [{"at": "22:00", "preset": "Quiet"}, {"profile": "performance", "preset": "Gaming"}]}` replaces the automatic rules (at most 20). Profiles: `power-saver`, `balanced`, `performance` (power-profiles-daemon). A rule fires when its time is reached or its profile becomes active, never at start-up |
 | DELETE | `/api/presets/<name>` | — |

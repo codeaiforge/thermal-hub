@@ -141,6 +141,25 @@ fan_driver_warning() {
   note "chip directly, so a wrong board match can set wrong fan speeds until the next reboot."
   note "Undo at any time: sudo thermalhub-setup --remove-fan-driver"
 }
+fan_driver_newer_kernels() {  # installed kernels with headers newer than the running one
+  local k
+  for k in $( (ls /lib/modules; uname -r) | sort -uV | sed -n "/^$(uname -r)\$/,\$p" | tail -n +2); do
+    [ -d "/lib/modules/$k/build" ] && echo "$k"
+  done
+}
+fan_driver_repair() {  # the driver setup installed is not loaded (e.g. a kernel it was not built for): build, load
+  local name ver mod old log=/var/log/thermalhub-fan-driver.log
+  [ -f "$FAN_DRV_MARK" ] || return 0
+  read -r name ver < "$FAN_DRV_MARK"; mod=${FAN_DRV_MOD[$name]}; old=${FAN_DRV_INTREE[$name]}
+  [ -d "/sys/module/$mod" ] && return 0
+  step "Fan driver $name is not loaded: building it for kernel $(uname -r)"
+  if ! dkms install -m "$name" -v "$ver" -k "$(uname -r)" >>"$log" 2>&1; then
+    warn "building $name failed (log: $log). Install the kernel headers, then: sudo thermalhub-setup --fan-driver=$name"
+    return 0
+  fi
+  [ "$old" != "$mod" ] && { sed -i "/^$old\$/d" "$MODS" 2>/dev/null || true; modprobe -q -r "$old" 2>/dev/null || true; }
+  if modprobe "$mod" 2>>"$log"; then persist_module "$mod"; ok "loaded $mod"; else warn "$mod did not load (see: sudo dmesg | tail)"; fi
+}
 fan_driver_install() {  # fan_driver_install nct6687d|it87
   local name=$1 ref=${FAN_DRV_REF[$1]} mod=${FAN_DRV_MOD[$1]} old=${FAN_DRV_INTREE[$1]}
   local ver="th.${ref:0:12}" tmp log=/var/log/thermalhub-fan-driver.log
@@ -168,6 +187,9 @@ fan_driver_install() {  # fan_driver_install nct6687d|it87
     dkms remove -m "$name" -v "$ver" --all >/dev/null 2>&1 || true; rm -rf "/usr/src/$name-$ver"
     return 1
   fi
+  for k in $(fan_driver_newer_kernels); do   # already installed, waiting for the next boot
+    dkms install -m "$name" -v "$ver" -k "$k" >>"$log" 2>&1 || warn "building $name for kernel $k failed (log: $log)"
+  done
   mkdir -p "$ETC"; echo "$name $ver" > "$FAN_DRV_MARK"
   ok "built and installed $name (commit ${ref:0:12}); it is rebuilt after kernel updates"
   if [ "$old" != "$mod" ]; then echo "blacklist $old" > "/etc/modprobe.d/thermalhub-$name.conf"; sed -i "/^$old\$/d" "$MODS" 2>/dev/null || true; fi
@@ -296,11 +318,13 @@ fi
 
 step "Motherboard fan controller"
 modprobe -q coretemp 2>/dev/null || true; modprobe -q k10temp 2>/dev/null || true
+fan_driver_repair
 CHIPS="$(pwm_chips)"
 if [ -z "$CHIPS" ]; then
   # Super I/O drivers only probe their own I/O ports and refuse to load if the chip isn't there,
   # so trying them is safe. sensors-detect (which also probes SMBus) is the last resort.
   for m in nct6775 nct6683 it87 f71882fg w83627ehf; do
+    grep -qsx "blacklist $m" /etc/modprobe.d/thermalhub-*.conf && continue   # replaced by the fan driver setup installed
     if modprobe -q "$m" 2>/dev/null; then
       sleep 1
       if [ -n "$(pwm_chips)" ]; then persist_module "$m"; ok "loaded $m (also at every boot)"; break; fi

@@ -112,6 +112,7 @@ def make_handler(ctl, cfg):
                         "/api/presets/apply": ctl.apply_preset,
                         "/api/schedule": ctl.set_schedule,
                         "/api/calibrate": ctl.calibrate,
+                        "/api/health/reset": ctl.reset_health,
                         "/api/settings": ctl.update_settings,
                         "/api/settings/reset": ctl.reset_settings,
                         "/api/token/rotate": ctl.rotate_token,

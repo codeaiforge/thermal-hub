@@ -58,6 +58,8 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 .liverow .ln{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .liverow .zs{display:flex;gap:4px;flex-shrink:0}
 .liverow .z{width:34px;height:14px;border-radius:4px;border:1px solid var(--line)}
+.health.h-drift{color:var(--warn)}
+.linkbtn{background:none;border:0;padding:0 0 0 6px;color:var(--accent);font:inherit;cursor:pointer;text-decoration:underline}
 .why{color:var(--muted);font-size:12px;line-height:1.4;margin:-4px 0 10px;min-height:1.4em}
 .seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px;margin-bottom:12px;overflow-x:auto}
 .seg button{flex:1;border:0;background:transparent;padding:7px 8px;border-radius:7px;cursor:pointer;color:var(--muted);font-size:13px;white-space:nowrap}
@@ -366,7 +368,10 @@ const demo = (() => {
         : set?.mode === "curve" ? (t == null ? "The sensor has no reading, so it runs at 100 %" : `${srcShort(set.source) || "The sensor"} is ${t.toFixed(1)} °C → ${Math.round(duty)} % on the curve`)
         : set?.mode === "hardware" ? "The cooler runs its own curve on liquid temperature, even without ThermalHub"
         : c.kind === "gpu" ? "The GPU driver controls it" : "The BIOS controls it" };
-      return { ...c, why, writable: c.writable !== false, note: c.note || null, setting: set, duty: Math.round(duty), rpm: c.kind === "gpu" && !duty ? 0 : rpm };
+      const health = c.kind === "gpu" && !duty ? null : c.kind === "pump" ? { status: "ok", text: `${rpm} rpm at ${Math.round(duty)} % duty, baseline ${rpm} rpm (as when it was new). Coolant at idle 30 °C, baseline 30 °C.` }
+        : c.id.endsWith("pwm2") ? { status: "drift", text: `${rpm} rpm at ${Math.round(duty)} % duty, baseline ${Math.round(rpm * 1.2)} rpm (17% slower).` }
+        : { status: "learning", text: "Learning what's normal: 12 of 40 minutes at a steady speed." };
+      return { ...c, why, health, writable: c.writable !== false, note: c.note || null, setting: set, duty: Math.round(duty), rpm: c.kind === "gpu" && !duty ? 0 : rpm };
     });
     const pump = channels[0], fan = channels[1];
     return {
@@ -711,7 +716,7 @@ const MODE_NOTE = {
   hardware: "Stored in the cooler and follows coolant temperature — runs even if ThermalHub stops.",
 };
 const openRows = new Set();
-const srcById = id => (S.sources || []).find(s => s.id === id);
+const srcById = id => (S?.sources || []).find(s => s.id === id);
 const srcShort = id => { const c = COMB(id); const one = i => (srcById(i)?.label || i).split(" · ")[0];
   return c ? `${c.how === "max" ? "hottest of" : "avg of"} ${c.ids.map(one).join(" + ")}` : srcById(id) ? one(id) : ""; };
 const isLiquid = id => (id || "").startsWith("liquid:");
@@ -819,12 +824,17 @@ function readout(ch) {
 
 // Why the channel runs at its speed (who controls it; on a curve, sensor → curve → adjustments)
 const whyLine = ch => el("p", { class: "why", "data-why": ch.id }, ch.why?.text || "");
+// Cooling health: rpm at a duty against the channel's own baseline (and a pump's coolant at idle)
+const healthText = ch => ch.health ? "Health: " + ch.health.text : "";
+const healthLine = ch => !ch.health ? null : el("p", { class: "why health h-" + ch.health.status, "data-health": ch.id }, healthText(ch),
+  ch.health.status !== "learning" ? el("button", { class: "linkbtn", title: "Forget the baseline and learn it again, e.g. after replacing the fan",
+    onclick: ev => { if (confirm(`Learn what's normal for ${ch.label} again?`)) apply("/api/health/reset", { id: ch.id }, `${ch.label}: learning again`, ev.target); } }, "Reset") : null);
 
 // AIO channels (pump, radiator fans): one prominent card each
 function channelCard(ch) {
   const card = el("div", { class: "card" });
   const rerender = () => card.replaceWith(channelCard(S.channels.find(c => c.id === ch.id) || ch));
-  card.append(el("h2", {}, ch.label, el("span", { class: "tag" }, ch.group)), readout(ch), whyLine(ch), channelEditor(ch, rerender));
+  card.append(el("h2", {}, ch.label, el("span", { class: "tag" }, ch.group)), readout(ch), whyLine(ch), healthLine(ch), channelEditor(ch, rerender));
   return card;
 }
 
@@ -846,13 +856,14 @@ function groupCard(chs) {
       el("span", { class: "fv", "data-duty": ch.id }, ch.duty != null ? Math.round(ch.duty) + "%" : "–"),
       el("span", { class: "badge m-" + mode, title: src }, MODE_LABEL[mode] + (src ? " · " + src : "")),
       el("span", { class: "chev" }, open ? "▴" : "▾")));
-    if (open) list.append(el("div", { class: "fanedit" }, whyLine(ch), channelEditor(ch, rerender)));
+    if (open) list.append(el("div", { class: "fanedit" }, whyLine(ch), healthLine(ch), channelEditor(ch, rerender)));
   }
   card.append(list);
   return card;
 }
 
 function updateReadouts() {
+  let appear = false;
   const sh = document.querySelector("[data-signal]");
   if (sh) sh.textContent = S.signal?.active ? `Showing: ${S.signal.active}` : S.settings.signal?.enabled ? "No problem now." : "Off.";
   document.querySelector('[data-live="orgb"]')?.replaceWith(liveColors());
@@ -861,11 +872,15 @@ function updateReadouts() {
     if (r) r.replaceWith(readout(ch));
     const w = document.querySelector(`[data-why="${CSS.escape(ch.id)}"]`);
     if (w) w.textContent = ch.why?.text || "";
+    const hl = document.querySelector(`[data-health="${CSS.escape(ch.id)}"]`);
+    if (hl && hl.firstChild) hl.firstChild.textContent = healthText(ch);
+    else if (w && ch.health) appear = true;  // its health line is new: draw the cards again
     const rp = document.querySelector(`[data-rpm="${CSS.escape(ch.id)}"]`);
     if (rp) rp.textContent = ch.rpm != null ? (ch.rpm ? ch.rpm + " rpm" : "stopped") : "–";
     const du = document.querySelector(`[data-duty="${CSS.escape(ch.id)}"]`);
     if (du) du.textContent = ch.duty != null ? Math.round(ch.duty) + "%" : "–";
   }
+  if (appear) renderControls();
 }
 
 /* ------------------------------------------------------------------ OpenRGB */

@@ -477,8 +477,14 @@ def test_setup_points_a_read_only_nct6687_at_the_out_of_tree_driver(hwmon, make_
         f.write("nct6687\n")
     for p in glob.glob(f"{nct}/pwm*_enable"):
         os.remove(p)
-    mobo = next(c for c in make_controller().setup_checks() if c["id"] == "mobo")
+    ctl = make_controller()
+    mobo = next(c for c in ctl.setup_checks() if c["id"] == "mobo")
     assert mobo["fix"] == "sudo thermalhub-setup --fan-driver=nct6687d"
+    assert [c.label for c in ctl.channels().values() if getattr(c, "chip", "") == "nct6687"] == [
+        "CPU Fan",
+        "Pump Fan",
+        "System Fan 1",
+    ]
 
 
 def test_alert_lighting_shows_a_problem_and_restores(make_controller, monkeypatch):
@@ -490,7 +496,7 @@ def test_alert_lighting_shows_a_problem_and_restores(make_controller, monkeypatc
     rgb = next(d for d in ctl.lc.devices.values() if "sync" in d.color_channels)
     ctl.set_color({"device": rgb.key, "channel": "sync", "mode": "fixed", "colors": ["#00ff00"]})
     ctl.set_openrgb({"device": "Kingston Fury DDR4@I2C: /dev/i2c-3, address 0x58", "mode": "Static", "colors": ["#00ff00"]})
-    ctl.alerts["x"] = {"message": "Fan stopped: test"}
+    ctl.alerts["x"] = {"kind": "stall", "message": "Fan stopped: test"}
     liquidctl.CALLS.clear()
     ctl._run_lighting()
     assert ctl.signal is None and liquidctl.CALLS == []  # off by default
