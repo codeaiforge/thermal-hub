@@ -103,6 +103,9 @@ flowchart TB
   for the chip family is used, else the fan is left at 100 %.
 * AIO channels that were on a ThermalHub `curve` receive the in-cooler fallback curve (or
   `release_duty` if the device has no curve memory).
+* A broken config (bad JSON, short token, bad port, unreadable TLS files) exits with 78, and
+  `RestartPreventExitStatus=78` stops the restart loop. `--release` still runs, with the
+  defaults, so the fans are handed back. Setup runs `--check-config` before restarting.
 * `--release` after a crash only connects and hands back; it does not re-apply saved settings
   first, so it finishes well inside `TimeoutStopSec=30`.
 * After `kill -9`, the hand-back to a USB cooler can come up to about 20 s late. The process

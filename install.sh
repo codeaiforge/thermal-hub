@@ -546,13 +546,18 @@ step "Service"
 [ "$MANAGED" = 0 ] && install -D -m 0644 "$SRC/packaging/systemd/thermalhub.service" "$UNIT_DIR/thermalhub.service"
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable thermalhub.service >/dev/null 2>&1 || true
-systemctl restart thermalhub.service || true
-sleep 3
-if systemctl is-active --quiet thermalhub; then ok "running"; else warn "service failed to start: journalctl -u thermalhub -b"; fi
+RUNAS=$SVC_USER; [ -f "$DROPIN" ] && RUNAS=root
+if ! CHECK="$(sudo -u "$RUNAS" "$APP/bin/thermalhub" --config "$CONF" --check-config 2>&1)"; then
+  # A running service keeps its old config; a stopped one leaves the fans with the BIOS.
+  warn "not (re)started, the config is broken: $CHECK. Fix $CONF, then: sudo systemctl restart thermalhub"
+else
+  systemctl restart thermalhub.service || true
+  sleep 3
+  if systemctl is-active --quiet thermalhub; then ok "running"; else warn "service failed to start: journalctl -u thermalhub -b"; fi
+fi
 
 # --------------------------------------------------------------------------- summary
 step "Check"
-RUNAS=$SVC_USER; [ -f "$DROPIN" ] && RUNAS=root
 timeout 60 sudo -u "$RUNAS" "$APP/bin/thermalhub" --config "$CONF" --diagnose 2>&1 | sed 's/^/  /' || true
 
 echo

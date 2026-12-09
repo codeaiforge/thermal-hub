@@ -13,6 +13,8 @@ ExecStart=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json
 ExecStopPost=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json --release
 Restart=always
 RestartSec=3
+# 78: broken config (thermalhub --check-config says what); restarting won't fix it.
+RestartPreventExitStatus=78
 TimeoutStopSec=30
 StateDirectory=thermalhub
 StateDirectoryMode=0750

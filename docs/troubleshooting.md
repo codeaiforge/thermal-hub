@@ -9,7 +9,9 @@ journalctl -u thermalhub -b
 ```
 
 ### The dashboard doesn't load
-* `systemctl status thermalhub` — is it running?
+* `systemctl status thermalhub` — is it running? If it stopped with `status=78`, the config file
+  is broken and systemd won't restart it until it's fixed: `sudo thermalhub --check-config` says
+  what's wrong. Meanwhile the fans are back with the BIOS.
 * From another device: is a firewall active? Setup opens the port for your local network only.
 * The URL is `http://<pc-ip>:8420/` — not https, unless you use `tailscale serve`.
 

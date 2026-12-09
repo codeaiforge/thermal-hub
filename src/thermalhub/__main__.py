@@ -80,6 +80,8 @@ def load_config(path):
     if path and os.path.exists(path):
         with open(path) as f:
             user = json.load(f)
+        if not isinstance(user, dict):
+            raise ValueError("must be a JSON object: { ... }")
         for k in ("fallback_curves", "openrgb", "mqtt"):
             if isinstance(user.get(k), dict):
                 cfg[k].update(user.pop(k))
@@ -91,6 +93,24 @@ def load_config(path):
     apply_overrides(cfg, load_overrides(cfg["settings_file"]))
     cfg["_base"] = base
     return cfg
+
+
+EX_CONFIG = 78  # the unit's RestartPreventExitStatus: no restart loop on a broken config
+
+
+def check_config(cfg):
+    """Raise ValueError naming what is wrong; the service would fail on it later anyway."""
+    if not isinstance(cfg.get("token"), str) or len(cfg["token"]) < 16:
+        raise ValueError("'token' must be at least 16 characters")
+    if not isinstance(cfg.get("bind"), str):
+        raise ValueError("'bind' must be an address such as \"0.0.0.0\"")
+    if not isinstance(cfg.get("port"), int) or not 1 <= cfg["port"] <= 65535:
+        raise ValueError("'port' must be a number from 1 to 65535")
+    if bool(cfg.get("tls_cert")) != bool(cfg.get("tls_key")):
+        raise ValueError("'tls_cert' and 'tls_key' must be set together")
+    for k in ("tls_cert", "tls_key"):
+        if cfg.get(k) and not os.access(cfg[k], os.R_OK):
+            raise ValueError(f"'{k}' {cfg[k]} cannot be read")
 
 
 def find_devices():
@@ -107,9 +127,22 @@ def main():
     ap.add_argument("--diagnose", action="store_true", help="check device access and exit")
     ap.add_argument("--report", action="store_true", help="print a hardware report to paste into an issue and exit")
     ap.add_argument("--release", action="store_true", help="hand every channel back to safe control and exit")
+    ap.add_argument("--check-config", action="store_true", help="check the config file and exit (78 if it is broken)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    cfg = load_config(args.config)
+    try:
+        cfg = load_config(args.config)
+        if not args.release:
+            check_config(cfg)
+    except Exception as e:
+        if not args.release:
+            log.error("%s: %s", args.config, e)
+            sys.exit(EX_CONFIG)
+        log.error("%s: %s; releasing with the defaults", args.config, e)  # fans must still go back
+        cfg = load_config(None)
+    if args.check_config:
+        print(f"{args.config}: OK")
+        return
 
     if args.diagnose or args.report:
         logging.getLogger().setLevel(logging.WARNING)
@@ -128,10 +161,6 @@ def main():
                 log.error("release: liquidctl connect failed: %s", e)
         ctl.release(clean=ctl.state.get("clean_stop", False))
         return
-
-    if not cfg["token"] or len(cfg["token"]) < 16:
-        log.error("config needs a 'token' of at least 16 characters")
-        sys.exit(2)
 
     from thermalhub.server import make_handler
 

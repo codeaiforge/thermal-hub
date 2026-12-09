@@ -6,6 +6,13 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A broken config file no longer makes the service restart every 3 seconds forever: it exits
+  with code 78, systemd leaves it stopped, and the fans go back to the BIOS. New
+  `thermalhub --check-config` says what is wrong, and setup runs it before restarting the
+  service, so an upgrade never restarts into a config it can't read (#31)
+
 ## [0.6.0] — 2026-12-09
 
 Cooling health and several PCs: ThermalHub notices fans, pumps and coolant drifting from their

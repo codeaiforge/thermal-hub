@@ -534,3 +534,21 @@ def test_alert_lighting_shows_a_problem_and_restores(make_controller, monkeypatc
     assert ctl.signal == "Test"
     with pytest.raises(ApiError):
         ctl.set_signal({"color": "red"})
+
+
+def test_broken_config_exits_78_not_a_restart_loop(tmp_path):
+    import subprocess
+    import sys
+
+    def check(text):
+        p = tmp_path / "config.json"
+        p.write_text(text)
+        run = [sys.executable, "-m", "thermalhub", "--config", str(p), "--check-config"]
+        return subprocess.run(run, capture_output=True, text=True)
+
+    ok = check('{"token": "0123456789abcdef", "state_file": "%s"}' % (tmp_path / "state.json"))
+    assert ok.returncode == 0, ok.stderr
+    for bad in ('{"token": "0123456789abcdef",}', "[]", '{"token": "short"}', '{"token": "0123456789abcdef", "port": "x"}'):
+        r = check(bad)
+        assert r.returncode == 78, (bad, r.stderr)
+        assert "config.json" in r.stderr
