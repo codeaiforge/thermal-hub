@@ -39,7 +39,9 @@ Channel ids are stable across reboots: `lc:<device-slug>:<channel>`,
 
 Every `poll_interval` seconds (default 2) the controller samples system metrics, reads every
 liquidctl device, refreshes temperature sources and smooths them (fast rise, slow fall), then
-evaluates each `curve` channel and writes only when the duty changes by ≥ 2 points. It then
+evaluates each `curve` channel and writes only when the duty changes by ≥ 2 points. A channel whose
+writes keep failing for 10 s is handed back (as on stop), raises a `write` alert and is tried
+again each minute; the alert clears once a write works or the channel gets a new setting. It then
 checks every tachometer for stalls, stores a history sample every 10 s (24 h in memory, also
 published over MQTT when enabled) and fires preset rules whose time or power profile has just
 been reached. A pump screen on Sensors is redrawn when its carousel page turns or a shown

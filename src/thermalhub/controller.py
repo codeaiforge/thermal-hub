@@ -50,6 +50,8 @@ SIGNAL_TEST = 10  # seconds the Test button shows the signal
 COMBINED = ("max:", "avg:")  # combined curve sources: max:a|b, avg:a|b
 STALL_SECONDS = 10  # 0 rpm for this long counts as a stall
 STALL_MIN_DUTY = 30  # fans may stop on purpose below this (zero-rpm modes); pumps never may
+WRITE_GIVEUP = 10  # s of failed writes before a fan is handed back (as fan2go does)
+WRITE_RETRY = 60  # s between tries once handed back
 
 
 def _hex_ok(c):
@@ -107,6 +109,7 @@ class Controller:
         self.curve_why = {}  # {channel id: how the last curve pass got its duty}
         self.spun = set()  # channels seen spinning: empty headers (always 0 rpm) never alert
         self.stall_since = {}
+        self.write_fail = {}  # {channel id: monotonic time of the first failed write, or of the last retry}
         self.alerts = {}
         self.readings = {}  # {channel id: {"rpm", "duty"}} from the last poll
         self.history = History()
@@ -291,6 +294,9 @@ class Controller:
 
     def _apply(self, ch, cfg, by="restored from saved settings"):
         mode = cfg.get("mode")
+        self.write_fail.pop(ch.id, None)  # a new setting starts the write-failure count again
+        if self.alerts.pop(f"write:{ch.id}", None):
+            self.rev += 1
         self.control[ch.id] = {"by": by, "since": round(time.time())}
         for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why):
             d.pop(ch.id, None)
@@ -347,6 +353,47 @@ class Controller:
             self.sw_last[ch.id] = duty
         self.curve_why[ch.id] = {**why, "target": duty, "duty": self.sw_last[ch.id]}
 
+    def _who(self, ch):
+        return "the GPU driver" if ch.kind == "gpu" else "the BIOS" if ch.backend == "hwmon" else "the device"
+
+    def _drive(self, ch, cfg, now=None):
+        """One curve pass, with #30's cutoff: after WRITE_GIVEUP s of failed writes the channel is
+        handed back and an alert raised; it is tried again each WRITE_RETRY s until a write works."""
+        now = time.monotonic() if now is None else now
+        aid = f"write:{ch.id}"
+        if aid in self.alerts and now - self.write_fail[ch.id] < WRITE_RETRY:
+            return
+        try:
+            self._run_curve(ch, cfg, force=aid in self.alerts)
+        except Exception as e:
+            if ch.id not in self.write_fail:
+                log.error("%s: curve write failed: %s", ch.id, e)
+            since = self.write_fail.setdefault(ch.id, now)
+            if aid in self.alerts:
+                self.write_fail[ch.id] = now  # failed again: wait another WRITE_RETRY
+            elif now - since >= WRITE_GIVEUP:
+                self._release_channel(ch)
+                self.sw_last.pop(ch.id, None)
+                self.write_fail[ch.id] = now
+                a = {
+                    "id": aid,
+                    "kind": "write",
+                    "since": time.time(),
+                    "message": f"Can't set {ch.label} ({ch.group}): {e}. Handed back to {self._who(ch)}; "
+                    "ThermalHub tries again each minute.",
+                }
+                self.alerts[aid] = a
+                log.warning("%s", a["message"])
+                self._notify({**a, "state": "alert"})
+                self.rev += 1
+            return
+        if self.write_fail.pop(ch.id, None) is not None and self.alerts.pop(aid, None):
+            log.info("%s: writes work again; back on its curve", ch.id)
+            self._notify(
+                {"id": aid, "kind": "write", "state": "cleared", "message": f"Back on its curve: {ch.label} ({ch.group})"}
+            )
+            self.rev += 1
+
     def _src_label(self, src):
         if src.startswith(COMBINED):
             names = [self._src_label(s) for s in src[4:].split("|")]
@@ -359,8 +406,11 @@ class Controller:
         out = {"mode": mode, **self.control.get(ch.id, {})}
         if ch.id in self.calibrating:
             text = "Calibrating: ThermalHub is stepping the fan through its speeds"
+        elif f"write:{ch.id}" in self.alerts:
+            who = self._who(ch)
+            text = f"Writes to it fail, so {who} controls it; ThermalHub tries again each minute"
         elif mode == "auto" or mode is None:
-            who = "the GPU driver" if ch.kind == "gpu" else "the BIOS" if ch.backend == "hwmon" else "the device"
+            who = self._who(ch)
             text = f"{who[0].upper()}{who[1:]} controls it"
         elif mode == "hardware":
             text = "The cooler runs its own curve on liquid temperature, even without ThermalHub"
@@ -494,7 +544,17 @@ class Controller:
             if not ch:
                 raise ApiError(f"unknown channel '{body.get('id')}'", 404)
             cfg = self.validate(ch, body)
-            self._apply(ch, cfg, "set by hand")
+            try:
+                self._apply(ch, cfg, "set by hand")
+            except Exception:
+                # A half-done change (header taken, speed write failed) must not strand the fan:
+                # go back to the previous setting; one still failing is then the loop's (#30).
+                try:
+                    self._apply(ch, self.state["channels"].get(ch.id) or {"mode": "auto"}, "kept after a failed change")
+                except Exception as e:
+                    log.error("%s: could not go back to the previous setting (%s); handing it back", ch.id, e)
+                    self._release_channel(ch)
+                raise
             self.state["channels"][ch.id] = cfg
             self.save()
             return cfg
@@ -1517,10 +1577,7 @@ class Controller:
                 for ch in self.channels().values():
                     cfg = self.state["channels"].get(ch.id)
                     if cfg and cfg.get("mode") == "curve" and ch.id not in self.calibrating:
-                        try:
-                            self._run_curve(ch, cfg)
-                        except Exception as e:
-                            log.error("%s: curve write failed: %s", ch.id, e)
+                        self._drive(ch, cfg)
                 self._feed_watchdog()
                 self._check_stalls()
                 self._check_health()

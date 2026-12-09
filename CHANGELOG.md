@@ -8,6 +8,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- A fan or pump whose writes keep failing (a driver reloaded, a cooler dropped off) is handed
+  back to the BIOS or the device after 10 s, with an alert in the banner, webhook and MQTT. Its
+  card says why. ThermalHub tries it again each minute and clears the alert once writes work.
+  Before, it kept trying and the fan stayed wherever it was (#30)
+
 - systemd watchdog: the control loop reports to systemd on every pass. If it hangs without
   exiting (for example on a stuck USB read), systemd kills it after 60 s, the fans and pump are
   handed back as after any stop, and the service restarts. Before, they stayed at the last
@@ -15,6 +20,9 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Fixed
 
+- A fan setting that failed half-way (the header taken, the speed write refused) left the
+  fan stuck at whatever speed it had, with neither ThermalHub nor the BIOS driving it. A failed
+  change now goes back to the previous setting
 - A broken config file no longer makes the service restart every 3 seconds forever: it exits
   with code 78, systemd leaves it stopped, and the fans go back to the BIOS. New
   `thermalhub --check-config` says what is wrong, and setup runs it before restarting the

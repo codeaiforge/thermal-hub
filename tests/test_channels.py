@@ -335,3 +335,43 @@ def test_why_explains_each_speed(make_controller):
     ctl.state["channels"][NCT2]["source"] = "hwt:gone:temp9"
     ctl._run_curve(ctl.channels()[NCT2], ctl.state["channels"][NCT2])
     assert "has no reading, so it runs at 100 %" in why(NCT2)["text"]
+
+
+def test_failing_writes_hand_the_fan_back_then_retry(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [80, 100]]})
+    ch, cfg = ctl.channels()[NCT2], ctl.state["channels"][NCT2]
+    good, ch.pwm = ch.pwm, "/nonexistent/pwm2"  # the driver went away
+    ctl.sw_last.pop(NCT2)
+    ctl._drive(ch, cfg, now=100)
+    ctl._drive(ch, cfg, now=105)
+    assert f"write:{NCT2}" not in ctl.alerts  # not yet 10 s
+    ctl._drive(ch, cfg, now=110)
+    assert ctl.alerts[f"write:{NCT2}"]["kind"] == "write"
+    assert read(f"{hwmon['nct']}/pwm2_enable") == "5"  # handed back to the BIOS's own mode
+    assert "Writes to it fail" in ctl.why(ch, cfg)["text"]
+    ch.pwm = good
+    ctl._drive(ch, cfg, now=150)
+    assert f"write:{NCT2}" in ctl.alerts  # waits a minute between tries
+    ctl._drive(ch, cfg, now=171)
+    assert f"write:{NCT2}" not in ctl.alerts
+    assert read(f"{hwmon['nct']}/pwm2_enable") == "1"  # taken again
+
+
+def test_failed_change_goes_back_to_the_previous_setting(make_controller, hwmon):
+    import pytest
+
+    ctl = make_controller(with_lc=False)
+    ch = ctl.channels()[NCT2]
+    good, ch.pwm = ch.pwm, "/nonexistent/pwm2"
+    with pytest.raises(OSError):
+        ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 40})
+    assert read(f"{hwmon['nct']}/pwm2_enable") == "5"  # still with the BIOS, not stranded in manual
+    assert NCT2 not in ctl.state["channels"] or ctl.state["channels"][NCT2]["mode"] == "auto"
+    ch.pwm = good
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 50})
+    ch.pwm = "/nonexistent/pwm2"  # the previous setting (Fixed) fails too: hand it back
+    with pytest.raises(OSError):
+        ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 40})
+    assert read(f"{hwmon['nct']}/pwm2_enable") == "5"
+    ch.pwm = good

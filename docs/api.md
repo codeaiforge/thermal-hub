@@ -42,7 +42,7 @@ a PC that only speaks plain HTTP (the browser blocks mixed content).
 `/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
 note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl
 devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `settings`,
-`presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active alerts: id, kind `stall` or `health`, message, since) and `rev`
+`presets`, `schedule`, `power_profile` (or null), `failed`, `alerts` (active alerts: id, kind `stall`, `health` or `write`, message, since) and `rev`
 (increments whenever settings or alerts change).
 
 Each channel's `why` says why it runs at its speed: `text` (the sentence the dashboard shows),
