@@ -152,20 +152,24 @@ cd thermal-hub
 | Fan controller | Tries the Super I/O drivers (nct6775, nct6683, it87, f71882fg, w83627ehf), which only probe their own ports; falls back to `sensors-detect --auto` (interactive setup only). Whatever works is loaded at every boot. For chips the kernel can only read (NCT6687D on many MSI boards, newer ITE chips) it names the out-of-tree driver, which `--fan-driver` builds with DKMS on request |
 | Permissions | udev rules and ACLs for USB coolers and fan PWM controls, so the service never needs root |
 | OpenRGB | Installs it (your distribution, else Flathub), runs its SDK server at login as a user service, and switches off OpenRGB's NZXT detectors so the two never fight over a device |
-| Firewall | ufw/firewalld: allows the dashboard port from your local network (and Tailscale) only |
+| Firewall | ufw/firewalld: allows the dashboard port from your local network (and Tailscale) only, when the network may open the dashboard |
 | NVIDIA | Asks whether to allow fan control (runs the service as root) |
 | Other tools | Detects CoolerControl, fancontrol, thinkfan, NBFC and offers to stop them |
 | Migration | Carries settings over from the pre-release `nzxt-bridge` and removes it |
 
 Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`,
-`--no-firewall`, `--yes`, `--link`, `--tls`, `--no-tls`, `--fan-driver=nct6687d|it87`,
+`--no-firewall`, `--yes`, `--link`, `--network`, `--local`, `--tls`, `--no-tls`, `--fan-driver=nct6687d|it87`,
 `--remove-fan-driver`. See `thermalhub-setup --help`.
 </details>
 
 ## First steps
 
-1. Setup ends with your dashboard link (and a QR code for your phone):
-   `http://<your-pc>:8420/#token=…`. The browser stores the token. The link is the password, so
+1. Setup asks who may open the dashboard: **only this PC**, or **phones and other PCs on this
+   network**, which turns on HTTPS with a self-signed certificate (browsers warn once per
+   device). Change it later with `sudo thermalhub-setup --network` or `--local`. A package
+   install doesn't ask and starts with this PC only; run `sudo thermalhub-setup` to choose.
+   Setup ends with your dashboard link (and a QR code for your phone when the network may open
+   it): `https://<your-pc>:8420/#token=…`. The browser stores the token. The link is the password, so
    it is printed only to a terminal, never into a log; show it again with
    `sudo thermalhub-setup --link`.
 2. On a phone, use *Add to Home Screen*.
@@ -177,9 +181,15 @@ Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`
 [Tailscale](https://tailscale.com) and run `sudo tailscale serve --bg 8420` on the PC. You get
 HTTPS and a private address without opening router ports. Never port-forward 8420.
 
-**HTTPS on your network without Tailscale:** `sudo thermalhub-setup --tls` makes a self-signed
-certificate; browsers warn once per device. To use your own certificate, set `tls_cert` and
-`tls_key` in `/etc/thermalhub/config.json`.
+**HTTPS on your network without Tailscale:** `sudo thermalhub-setup --network` opens the
+dashboard to your network with a self-signed certificate; browsers warn once per device. To use
+your own certificate, set `tls_cert` and `tls_key` in `/etc/thermalhub/config.json`. An install
+from before 0.7 that is open to the network over plain HTTP keeps working, with a warning in
+setup and in **Settings → Setup**.
+
+**If a link leaks:** the `#token=…` part never reaches a server, but it does stay in browser
+history, and a photo of the QR code is the token. **Settings → Access → New token** makes the
+old one stop working everywhere; every device then needs the new link.
 
 **Read-only link:** **Settings → Access → Create read-only link** gives a second token that can
 view everything and change nothing, for wall displays, Home Assistant or Prometheus.
@@ -221,7 +231,7 @@ can never lock you out.
 
 | Key | Default | Description |
 |---|---|---|
-| `bind`, `port` | `0.0.0.0`, `8420` | Listen address (`config.json` only). Use `127.0.0.1` with Tailscale |
+| `bind`, `port` | set by setup, `8420` | Listen address: `127.0.0.1` (this PC only, and Tailscale) or `0.0.0.0` (your network); `--local` and `--network` set it |
 | `token` | generated | API token; rotate from the dashboard |
 | `read_token` | none | Optional read-only token (GET routes only); create or remove it in the dashboard |
 | `mqtt` | off | `{"enabled", "host", "port": 1883, "username", "password", "tls", "discovery_prefix": "homeassistant"}`: Home Assistant over MQTT; the password is never sent back to the dashboard |

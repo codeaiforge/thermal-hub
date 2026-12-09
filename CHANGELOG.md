@@ -6,6 +6,15 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Who may open the dashboard is now a setup choice: **only this PC** (`127.0.0.1`, also what
+  Tailscale needs) or **phones and other PCs on this network**, which turns on HTTPS with a
+  self-signed certificate. New options `--network` and `--local`. A new install that can't ask
+  (a package, `--yes`) starts with this PC only; before, every install listened on the network
+  over plain HTTP. Existing installs keep their setting; plain HTTP on the network now shows a
+  warning in setup and in **Settings → Setup** (#34)
+
 ### Added
 
 - Wrong tokens are throttled: after 5 within a minute from one address, it gets 429 for 60 s,

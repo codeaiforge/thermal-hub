@@ -3,6 +3,7 @@
 """Orchestrates all backends: state, validation, curves, presets, safe release."""
 
 import copy
+import ipaddress
 import json
 import logging
 import os
@@ -1889,19 +1890,35 @@ class Controller:
                 "Two programs controlling the same fans fight each other. Stop or uninstall them.",
             )
 
-        if self.cfg["bind"] in ("0.0.0.0", "::"):
-            tls = bool(self.cfg.get("tls_cert") and self.cfg.get("tls_key"))
+        port, bind = self.cfg["port"], self.cfg["bind"]
+        tailscale = f"sudo tailscale serve --bg {port}"
+        try:
+            local = bind == "localhost" or ipaddress.ip_address(bind).is_loopback
+        except ValueError:
+            local = False
+        if local:
             add(
                 "access",
                 "info",
-                f"Dashboard reachable on your network at port {self.cfg['port']}" + (" over HTTPS" if tls else ""),
-                (
-                    "The certificate is self-signed, so browsers warn once per device. "
-                    if tls
-                    else "Plain HTTP: sudo thermalhub-setup --tls adds HTTPS. "
-                )
-                + "For a trusted certificate, remote access and installing it as an app on every device, use Tailscale: "
-                "sudo tailscale serve --bg " + str(self.cfg["port"]),
+                "Dashboard on this PC only",
+                f"Phones and other PCs can't open it. Allow them, over HTTPS: {SETUP} --network. "
+                f"Or reach it from your devices anywhere with Tailscale: {tailscale}",
+            )
+        elif self.cfg.get("tls_cert") and self.cfg.get("tls_key"):
+            add(
+                "access",
+                "info",
+                f"Dashboard open to your network at port {port}, over HTTPS",
+                "The certificate is self-signed, so browsers warn once per device. For a trusted "
+                f"certificate and remote access, use Tailscale: {tailscale}",
+            )
+        else:
+            add(
+                "access",
+                "warn",
+                f"Dashboard open to your network at port {port} over plain HTTP",
+                "Its token crosses the network unencrypted. Turn on HTTPS, or keep it on this PC with --local.",
+                f"{SETUP} --network",
             )
         return out
 

@@ -12,6 +12,9 @@
 #                         need it for motherboard fan control; takes effect after a reboot)
 #   --no-openrgb          don't install or configure OpenRGB
 #   --no-firewall         don't add a firewall rule
+#   --network             phones and other PCs on your network can open the dashboard; turns on
+#                         HTTPS with a self-signed certificate
+#   --local               only this PC can open the dashboard (and Tailscale: tailscale serve)
 #   --tls                 serve the dashboard over HTTPS with a self-signed certificate
 #   --no-tls              back to plain HTTP
 #   --fan-driver=NAME     build and install an out-of-tree fan driver with DKMS: nct6687d (Nuvoton
@@ -26,7 +29,7 @@
 set -euo pipefail
 [ "$EUID" -eq 0 ] || exec sudo -- "$0" "$@"
 
-NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0 LINK=0 TLS=0 FAN_DRIVER=""
+NVIDIA=0 ACPI_LAX=0 OPENRGB=1 FIREWALL=1 YES=0 POSTINST=0 LINK=0 TLS=0 NETWORK=0 FAN_DRIVER=""
 for a in "$@"; do
   case "$a" in
     --nvidia-control) NVIDIA=1 ;;
@@ -37,11 +40,13 @@ for a in "$@"; do
     --yes|-y) YES=1 ;;
     --package) POSTINST=1 ;;
     --link) LINK=1 ;;
+    --network) NETWORK=1 ;;
+    --local) NETWORK=-1 ;;
     --tls) TLS=1 ;;
     --no-tls) TLS=-1 ;;
     --fan-driver=nct6687d|--fan-driver=it87) FAN_DRIVER="${a#*=}" ;;
     --remove-fan-driver) FAN_DRIVER=remove ;;
-    -h|--help) sed -n '5,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '5,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $a (see --help)"; exit 2 ;;
   esac
 done
@@ -71,6 +76,18 @@ ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
 note() { printf '  · %s\n' "$*"; }
 warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; WARN+=("$*"); }
 
+set_conf() {  # set_conf KEY VALUE (empty VALUE removes KEY); keeps the file's owner and mode
+  python3 - "$CONF" "$1" "$2" <<'PY'
+import json, sys
+path, key, val = sys.argv[1:]
+c = json.load(open(path))
+c.pop(key, None) if not val else c.__setitem__(key, val)
+open(path, "w").write(json.dumps(c, indent=2) + "\n")
+PY
+}
+conf_bind() {  # 127.0.0.1 if only this PC can reach the dashboard, else what it listens on
+  python3 -c "import ipaddress,json,sys; b=json.load(open(sys.argv[1])).get('bind','0.0.0.0'); print('127.0.0.1' if b=='localhost' or ipaddress.ip_address(b).is_loopback else b)" "$CONF" 2>/dev/null || echo 0.0.0.0
+}
 show_link() {
   local token ip port url
   token="$(python3 - "$CONF" "$STATE/settings.json" <<'PY'
@@ -88,6 +105,10 @@ PY
   ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
   url="$scheme://${ip:-localhost}:$port/#token=$token"
   echo "  This PC:  $scheme://localhost:$port/#token=$token"
+  if [ "$(conf_bind)" = 127.0.0.1 ]; then
+    echo "  Phones and other PCs: not allowed (sudo thermalhub-setup --network, or Tailscale)"
+    return
+  fi
   echo "  Network:  $url"
   if command -v qrencode >/dev/null; then qrencode -t ansiutf8 "$url"; fi
 }
@@ -281,13 +302,31 @@ if [ ! -f "$CONF" ] && [ -f /etc/nzxt-bridge/config.json ]; then
   ok "migrated settings from nzxt-bridge (same token)"
 fi
 if [ ! -f "$CONF" ]; then
+  if [ "$NETWORK" = 0 ] && [ "$POSTINST" = 0 ] && [ "$YES" = 0 ] && [ -t 0 ]; then
+    note "Who may open the dashboard?"
+    echo "    1) Only this PC (with Tailscale, also your devices anywhere: sudo tailscale serve --bg 8420)"
+    echo "    2) Phones and other PCs on this network, over HTTPS (browsers warn once per device)"
+    read -r -p "  Choose [1/2, default 1] " r
+    if [ "$r" = 2 ]; then NETWORK=1; else NETWORK=-1; fi
+  fi
+  BIND=127.0.0.1; [ "$NETWORK" = 1 ] && BIND=0.0.0.0  # unasked (package, --yes): this PC only
   TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-  printf '{\n  "bind": "0.0.0.0",\n  "port": 8420,\n  "token": "%s"\n}\n' "$TOKEN" > "$CONF"
+  printf '{\n  "bind": "%s",\n  "port": 8420,\n  "token": "%s"\n}\n' "$BIND" "$TOKEN" > "$CONF"
   ok "created $CONF"
 else
   ok "kept $CONF"
 fi
 chown root:"$SVC_USER" "$CONF" && chmod 0640 "$CONF"
+if [ "$NETWORK" = 1 ]; then
+  [ "$(conf_bind)" = 127.0.0.1 ] && set_conf bind 0.0.0.0
+  [ "$TLS" = 0 ] && TLS=1  # the token must not cross the network in the clear
+elif [ "$NETWORK" = -1 ]; then
+  set_conf bind 127.0.0.1
+fi
+if [ "$(conf_bind)" = 127.0.0.1 ]; then ok "dashboard on this PC only (phones and other PCs: sudo thermalhub-setup --network)"
+elif [ "$TLS" = 1 ] || { [ "$TLS" = 0 ] && python3 -c "import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if c.get('tls_cert') and c.get('tls_key') else 1)" "$CONF"; }; then
+  ok "dashboard open to your network, over HTTPS"
+else warn "the dashboard is open to your network over plain HTTP, so its token crosses the network unencrypted: sudo thermalhub-setup --network turns on HTTPS, --local keeps it on this PC"; fi
 install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$STATE"
 if [ -d /var/lib/nzxt-bridge ] && [ ! -f "$STATE/state.json" ]; then
   cp -a /var/lib/nzxt-bridge/. "$STATE/" && chown -R "$SVC_USER:$SVC_USER" "$STATE"
@@ -465,7 +504,10 @@ UNIT
 fi
 
 # --------------------------------------------------------------------------- firewall
-if [ "$FIREWALL" = 1 ]; then
+if [ "$FIREWALL" = 1 ] && [ "$(conf_bind)" = 127.0.0.1 ]; then
+  step "Firewall"
+  ok "dashboard on this PC only; no rule needed"
+elif [ "$FIREWALL" = 1 ]; then
   step "Firewall"
   DEV="$(ip -o -4 route show default 2>/dev/null | awk '{print $5; exit}' || true)"
   CIDR="$(ip -o -4 addr show dev "$DEV" 2>/dev/null | awk '{print $4; exit}' || true)"
@@ -498,15 +540,6 @@ if command -v nvidia-smi >/dev/null || [ -e /proc/driver/nvidia ]; then
 fi
 
 # --------------------------------------------------------------------------- HTTPS
-set_conf() {  # set_conf KEY VALUE (empty VALUE removes KEY); keeps the file's owner and mode
-  python3 - "$CONF" "$1" "$2" <<'PY'
-import json, sys
-path, key, val = sys.argv[1:]
-c = json.load(open(path))
-c.pop(key, None) if not val else c.__setitem__(key, val)
-open(path, "w").write(json.dumps(c, indent=2) + "\n")
-PY
-}
 if [ "$TLS" = 1 ]; then
   step "HTTPS"
   if ! command -v openssl >/dev/null; then warn "openssl is missing, so no certificate could be made; install it and run: sudo thermalhub-setup --tls"
@@ -570,5 +603,6 @@ if [ ${#WARN[@]} -gt 0 ]; then
   printf '\n%sNeeds attention:%s\n' "$Y" "$N"; for w in "${WARN[@]}"; do echo "  - $w"; done
 fi
 echo
-if [ "$POSTINST" = 1 ]; then echo "Finish the optional parts (OpenRGB, NVIDIA, sensors-detect): sudo thermalhub-setup"
+if [ "$POSTINST" = 1 ]; then echo "Finish the optional parts (network access, OpenRGB, NVIDIA, sensors-detect): sudo thermalhub-setup"
 else echo "Re-run any time: sudo thermalhub-setup   (checks and repairs everything)"; fi
+[ "$(conf_bind)" = 127.0.0.1 ] && echo "Phones and other PCs: sudo thermalhub-setup --network (HTTPS), or Tailscale"

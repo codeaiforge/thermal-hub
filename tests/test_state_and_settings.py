@@ -567,3 +567,19 @@ def test_sd_notify_pings_systemd(tmp_path, monkeypatch):
         monkeypatch.setenv("NOTIFY_SOCKET", path)
         sd_notify("WATCHDOG=1")
         assert s.recv(64) == b"WATCHDOG=1"
+
+
+def test_setup_says_who_can_open_the_dashboard(make_controller, cfg):
+    """#34: plain HTTP on the network is a warning with the fix; this PC only and HTTPS are fine."""
+    ctl = make_controller(with_lc=False)
+
+    def access():
+        return next(c for c in ctl.setup_checks() if c["id"] == "access")
+
+    cfg.update(bind="0.0.0.0", tls_cert="", tls_key="")
+    a = access()
+    assert a["status"] == "warn" and a["fix"].endswith("--network")
+    cfg.update(tls_cert="/etc/thermalhub/tls.crt", tls_key="/etc/thermalhub/tls.key")
+    assert access()["status"] == "info" and "HTTPS" in access()["title"]
+    cfg.update(bind="127.0.0.1", tls_cert="", tls_key="")
+    assert access()["title"] == "Dashboard on this PC only"
