@@ -754,6 +754,8 @@ function editState(ch) {
     source: s.source || defaultSource(ch),
     hyst: s.hysteresis || 0,
     resp: s.response || 0,
+    up: s.step_up || 0,
+    down: s.step_down || 0,
     curves: {},
     seed: s,
   };
@@ -782,7 +784,7 @@ function channelEditor(ch, rerender) {
       const setSrc = (a, b, how) => { e.source = b && b !== a ? `${how}:${a}|${b}` : a; rerender(); };
       const opts = (sel, none) => [none ? el("option", { value: "", selected: !sel }, "nothing else") : null,
         ...(S.sources || []).map(s => el("option", { value: s.id, selected: s.id === sel }, `${s.label}${s.value != null ? ` — ${(+s.value).toFixed(0)}°` : ""}`))];
-      const num = (val, max, unit, set, title) => el("span", { title }, el("input", { type: "number", min: 0, max, step: unit === "°C" ? 0.5 : 1, value: val, style: "width:72px;flex:none",
+      const num = (val, max, unit, set, title) => el("span", { title }, el("input", { type: "number", min: 0, max, step: unit === "s" ? 1 : 0.5, value: val, style: "width:72px;flex:none",
         onchange: ev => set(Math.min(max, Math.max(0, +ev.target.value || 0))) }), " " + unit);
       box.append(
         el("div", { class: "row" }, el("label", {}, "Follows"), el("select", { onchange: ev => setSrc(ev.target.value, b, c.how) }, opts(a))),
@@ -792,7 +794,11 @@ function channelEditor(ch, rerender) {
         el("div", { class: "row" }, el("label", {}, "Hysteresis"),
           num(e.hyst, 10, "°C", v => { e.hyst = v; }, "Ignore temperature changes smaller than this, except at the curve's ends")),
         el("div", { class: "row" }, el("label", {}, "Response"),
-          num(e.resp, 60, "s", v => { e.resp = v; }, "Extra smoothing: how fast the fans follow a temperature change; 0 = default")));
+          num(e.resp, 60, "s", v => { e.resp = v; }, "Extra smoothing: how fast the fans follow a temperature change; 0 = default")),
+        el("div", { class: "row" }, el("label", {}, "Speed up"),
+          num(e.up, 100, "% a second", v => { e.up = v; }, "Fastest the fans may speed up; 0 = no limit")),
+        el("div", { class: "row" }, el("label", {}, "Slow down"),
+          num(e.down, 100, "% a second", v => { e.down = v; }, "Fastest the fans may slow down, e.g. 1 so they don't drop after a short load; 0 = no limit")));
     }
     const liquid = e.mode === "hardware" || isLiquid(e.source);
     const domain = liquid ? [20, 60] : [20, 100];
@@ -804,7 +810,7 @@ function channelEditor(ch, rerender) {
   const btn = el("button", { class: "btn primary", disabled: !ch.writable && e.mode !== "auto", onclick: ev => {
     const body = { id: ch.id, mode: e.mode };
     if (e.mode === "fixed") body.duty = Math.max(ch.floor, e.duty);
-    if (e.mode === "curve") { body.source = e.source; body.points = curvePoints(ch, e); body.hysteresis = e.hyst; body.response = e.resp; }
+    if (e.mode === "curve") { body.source = e.source; body.points = curvePoints(ch, e); body.hysteresis = e.hyst; body.response = e.resp; body.step_up = e.up; body.step_down = e.down; }
     if (e.mode === "hardware") body.points = curvePoints(ch, e);
     delete edits[ch.id];
     apply("/api/channel", body, `${ch.label}: ${MODE_LABEL[e.mode].toLowerCase()}`, ev.target);

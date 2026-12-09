@@ -6,6 +6,13 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Curves can limit how fast fans speed up and slow down, separately (**Speed up** and **Slow
+  down**, % a second), so fans can react quickly to heat but not drop right after a short load.
+  "Why this speed" says when a limit holds the duty back. A new setting and a missing sensor
+  are never slowed (#39)
+
 ## [0.7.0] — 2026-12-09
 
 Unattended safety and safe defaults: ThermalHub hands the fans back on its own when it hangs, a

@@ -113,6 +113,7 @@ class Controller:
         self.sw_last = {}
         self.curve_t = {}  # per-channel smoothed temperature (curve "response")
         self.curve_ref = {}  # per-channel temperature of the last duty change (curve "hysteresis")
+        self.step_at = {}  # per-channel (duty, monotonic time) of the last pass, for step_up/step_down
         self.curve_missing = set()
         self.control = {}  # {channel id: {"by", "since"}}: who last set the channel, for "why this speed"
         self.curve_why = {}  # {channel id: how the last curve pass got its duty}
@@ -288,7 +289,7 @@ class Controller:
                 if not isinstance(part, str) or not part or (strict and part not in known):
                     raise ApiError(f"unknown temperature source '{part}'")
             cfg = {"mode": "curve", "source": src, "points": self._points(ch, body.get("points"))}
-            for key, hi in (("hysteresis", 10), ("response", 60)):
+            for key, hi in (("hysteresis", 10), ("response", 60), ("step_up", 100), ("step_down", 100)):
                 v = float(body.get(key) or 0)
                 if not 0 <= v <= hi:
                     raise ApiError(f"{key} must be 0-{hi}")
@@ -311,7 +312,7 @@ class Controller:
         if self.alerts.pop(f"write:{ch.id}", None) or self.alerts.pop(f"reclaim:{ch.id}", None):
             self.rev += 1
         self.control[ch.id] = {"by": by, "since": round(time.time())}
-        for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why):
+        for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why, self.step_at):
             d.pop(ch.id, None)
         if mode == "fixed":
             self._fixed(ch, cfg["duty"])
@@ -361,12 +362,30 @@ class Controller:
             eased = self.curve_t.get(ch.id, v) if cfg.get("response") else v
             duty = interpolate(cfg["points"], used)
             why.update(eased=round(eased, 1), used=round(used, 1), curve=round(duty))
-        duty = int(round(min(int(ch.hw_max), max(self.floor(ch), duty))))
+        target = int(round(min(int(ch.hw_max), max(self.floor(ch), duty))))
+        duty = int(round(self._step(ch, cfg, target, force or v is None)))
         last = self.sw_last.get(ch.id)
         if force or last is None or abs(duty - last) >= 2 or (duty == 100 and last != 100):
             self._fixed(ch, duty)
             self.sw_last[ch.id] = duty
-        self.curve_why[ch.id] = {**why, "target": duty, "duty": self.sw_last[ch.id]}
+        self.curve_why[ch.id] = {**why, "target": target, "stepped": duty, "duty": self.sw_last[ch.id]}
+
+    def _step(self, ch, cfg, target, now_please, now=None):
+        """#39: move towards target at most step_up / step_down % per second (0 = no limit). Kept
+        as a float per channel, so slow rates add up across passes despite the 2 % write rule. A
+        new setting or a missing sensor (100 %) is never slowed."""
+        now = time.monotonic() if now is None else now
+        prev = self.step_at.get(ch.id)
+        d = target
+        if prev and not now_please:
+            last, t = prev
+            up, down = cfg.get("step_up", 0), cfg.get("step_down", 0)
+            if up and target > last:
+                d = min(target, last + up * (now - t))
+            elif down and target < last:
+                d = max(target, last - down * (now - t))
+        self.step_at[ch.id] = (d, now)
+        return d
 
     def _who(self, ch):
         return "the GPU driver" if ch.kind == "gpu" else "the BIOS" if ch.backend == "hwmon" else "the device"
@@ -454,7 +473,12 @@ class Controller:
                         text += f", raised to the {w['target']} % minimum"
                     elif w["target"] < w["curve"]:
                         text += f", capped at {w['target']} %"
-                    if w["duty"] != w["target"]:
+                    stepped = w.get("stepped", w["target"])
+                    if stepped != w["target"]:
+                        up = w["target"] > stepped
+                        rate = cfg["step_up" if up else "step_down"]
+                        text += f"; {'rising' if up else 'falling'} to it at {rate:g} % a second, now {stepped} %"
+                    if w["duty"] != stepped:
                         text += f"; kept at {w['duty']} % (changes under 2 % are skipped)"
         if out.get("by"):
             text += f" · {out['by']}, {time.strftime('%H:%M', time.localtime(out['since']))}"

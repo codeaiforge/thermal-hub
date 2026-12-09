@@ -2,8 +2,10 @@
 
 import json
 
+import pytest
+
 from conftest import read
-from thermalhub.util import Ema
+from thermalhub.util import ApiError, Ema
 
 NCT1 = "hw:nct6798.hwmon1:pwm1"
 NCT2 = "hw:nct6798.hwmon1:pwm2"
@@ -434,3 +436,34 @@ def test_stall_alert_after_the_grace(make_controller, hwmon):
     ctl._check_stalls(now=16)
     ctl._check_stalls(now=26)
     assert ctl.alerts[NCT2]["kind"] == "stall"
+
+
+def test_step_up_and_down_rates(make_controller, hwmon):
+    """#39: separate limits on how fast a curve may raise and lower the duty."""
+    ctl = make_controller(with_lc=False)
+    cfg = ctl.set_channel(
+        {"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [80, 100]], "step_up": 10, "step_down": 0.5}
+    )
+    assert (cfg["step_up"], cfg["step_down"]) == (10, 0.5)
+    ch = ctl.channels()[NCT2]
+    ctl.step_at[NCT2] = (30, 0)
+    assert ctl._step(ch, cfg, 80, False, now=2) == 50  # 10 %/s for 2 s
+    assert ctl._step(ch, cfg, 80, False, now=10) == 80  # reached, not overshot
+    steps = [ctl._step(ch, cfg, 30, False, now=10 + 2 * i) for i in range(1, 4)]
+    assert steps == [79, 78, 77]  # 0.5 %/s adds up across 2 s passes, below the 2 % write rule
+    assert ctl._step(ch, cfg, 100, True, now=17) == 100  # missing sensor / new setting: at once
+    with pytest.raises(ApiError):
+        ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [80, 100]], "step_up": 101})
+
+
+def test_step_limit_shows_in_why(make_controller, hwmon):
+    import thermalhub.controller as c
+
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[30, 20], [80, 20]], "step_up": 1})
+    ch, cfg = ctl.channels()[NCT2], ctl.state["channels"][NCT2]
+    cfg["points"] = [[30, 90], [80, 90]]  # the curve now asks for 90 %
+    ctl.step_at[NCT2] = (20, c.time.monotonic() - 4)
+    ctl._run_curve(ch, cfg)
+    w = ctl.why(ch, cfg)["text"]
+    assert "rising to it at 1 % a second, now 24 %" in w, w

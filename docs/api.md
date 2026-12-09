@@ -55,7 +55,8 @@ Each channel's `why` says why it runs at its speed: `text` (the sentence the das
 `mode`, `by` and `since` (what last set it: `set by hand`, a preset, a scheduled preset, a restore,
 and the Unix time). On a curve it also has `source`, `temp` (the smoothed reading), `eased` (after
 the response time), `used` (after hysteresis), `curve` (the duty the curve gives), `target`
-(after the floor and maximum) and `duty` (what was sent: changes under 2 % are skipped).
+(after the floor and maximum), `stepped` (after the step limits) and `duty` (what was sent:
+changes under 2 % are skipped).
 `temp` is null when the sensor has no reading and the channel runs at 100 %.
 
 Each channel's `health` (null without a speed sensor) compares it with its own baseline: `status`
@@ -83,7 +84,9 @@ curves are made non-decreasing; the stored result is returned.
 A curve's `source` is one source id, or several combined: `max:a|b` follows the hottest,
 `avg:a|b` the average. A combined source with any member not reporting runs the fans at 100 %.
 Optional per curve: `hysteresis` (0–10 °C) ignores smaller temperature changes, except where the
-curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of the default.
+curve reaches its floor or 100 %; `response` (0–60 s) adds smoothing on top of the default;
+`step_up` and `step_down` (0–100 % a second, 0 = no limit) cap how fast the duty may rise and
+fall. A new setting and a sensor with no reading (100 %) are never slowed.
 
 ## Lighting and screen
 
