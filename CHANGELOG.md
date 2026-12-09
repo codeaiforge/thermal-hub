@@ -8,6 +8,14 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- **Virtual sensors**: a sensor made from others, kept in the state file and usable like any
+  sensor (curves, lighting, pump screen, history, MQTT, metrics). A **difference** (A − B, e.g.
+  coolant − case air: delta-T for radiator fans) or an **offset** (A + n °C, for a sensor that
+  reads high). A curve on a difference gets a 0–30° axis, alert lighting a 1–50° limit and
+  temperature colours a range of a few degrees; °F shows differences as differences.
+  The card says when B only approximates the air, and that a fan curve on coolant − air partly
+  reacts to its own fans (#37)
+
 - **Dust clear** under Presets: every fan and pump at 100 % for 60 s, for example while you
   blow the dust out, then each back to its setting; **Stop** ends it early. Curves are held
   meanwhile, and a calibration can't start (#42)

@@ -299,12 +299,17 @@ const prettyMode = m => m.replace(/-/g, " ").replace(/^./, c => c.toUpperCase())
 let unitF = store.get("thermalhub.unit") === "F";  // °F is display-only: the API, config and MQTT stay in °C
 const tC = (c, d = 1) => (unitF ? c * 9 / 5 + 32 : +c).toFixed(d);  // a reading in the chosen unit
 const U = () => unitF ? "°F" : "°C";
-// Text from the service says °C. Differences ("moves 2 °C", "6 °C warmer") scale without the +32.
-const degText = s => !unitF || !s ? s : s.replace(/(moves )?(-?\d+(?:\.\d+)?) °C( warmer)?/g, (m, mv, n, w) =>
-  `${mv || ""}${mv || w ? (n * 9 / 5).toFixed(1) : (n * 9 / 5 + 32).toFixed((n.split(".")[1] || "").length)} °F${w || ""}`);
-// A temperature typed in the chosen unit, stored in whole °C as the service takes it.
-const tInput = (c, minC, maxC, label, set) => el("input", { type: "number", min: tC(minC, 0), max: tC(maxC, 0), value: tC(c, 0),
-  "aria-label": `${label} in ${U()}`, onchange: ev => set(Math.round(unitF ? (ev.target.value - 32) * 5 / 9 : +ev.target.value)) });
+// Text from the service says °C. Differences ("moves 2 °C", "6 °C warmer", or signed like a
+// difference sensor's "+3.1 °C") scale without the +32.
+const degText = s => !unitF || !s ? s : s.replace(/(moves )?([+-]?)(\d+(?:\.\d+)?) °C( warmer)?/g, (m, mv, sg, n, w) =>
+  `${mv || ""}${sg}${mv || w || sg ? (n * 9 / 5).toFixed(1) : (n * 9 / 5 + 32).toFixed((n.split(".")[1] || "").length)} °F${w || ""}`);
+// A temperature typed in the chosen unit, stored in whole °C as the service takes it. For a difference
+// sensor (delta) it is a difference: °F is ×1.8 without the +32.
+const tInput = (c, minC, maxC, label, set, delta = false) => {
+  const show = v => delta ? (unitF ? v * 1.8 : +v).toFixed(0) : tC(v, 0);
+  return el("input", { type: "number", min: show(minC), max: show(maxC), value: show(c), "aria-label": `${label} in ${U()}`,
+    onchange: ev => set(Math.round(!unitF ? +ev.target.value : delta ? ev.target.value / 1.8 : (ev.target.value - 32) * 5 / 9)) });
+};
 let token = store.get("thermalhub.token") || store.get("nzxt.token") || "";  // nzxt.token: pre-1.0 installs
 let DEMO = false, S = null, lastRev = -1, lastKeys = "";
 const hist = [];               // {t, liquid, cpu}
@@ -404,7 +409,10 @@ const demo = (() => {
         { id: "nv:0", label: "GPU · NVIDIA GeForce RTX 3070", kind: "gpu", value: +gpu.toFixed(0) },
         { id: "hwt:nvme.nvme0:temp1", label: "nvme · Composite", kind: "other", value: 41.9 },
         { id: `hwt:${MB}:temp1`, label: "nct6798 · SYSTIN", kind: "other", value: 33 },
-      ],
+      ].concat((st.virtual || []).map(v => {
+        const val = id => ({ cpu, [`liquid:${KR}`]: liquid, "nv:0": gpu, "hwt:nvme.nvme0:temp1": 41.9, [`hwt:${MB}:temp1`]: 33 })[id];
+        return { ...v, label: v.name, kind: "virtual", how: v.kind, value: +(v.kind === "diff" ? val(v.a) - val(v.b) : val(v.a) + v.n).toFixed(1) };
+      })),
       devices: [
         { key: KR, name: "NZXT Kraken 2023", error: null, lcd: true,
           status: { "Liquid temperature": [+liquid.toFixed(1), "°C"], "Pump speed": [pump.rpm, "rpm"], "Pump duty": [pump.duty, "%"], "Fan speed": [fan.rpm, "rpm"], "Fan duty": [fan.duty, "%"] },
@@ -448,6 +456,7 @@ const demo = (() => {
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
     else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else if (body.action === "sensors") Object.assign(l, { screen: "sensors", sensors: body.value }); else l[body.action] = body.value; }
     else if (path === "/api/signal") { if (!body.test) Object.assign(st.signal, body); }
+    else if (path === "/api/virtual") { st.virtual = body.sensors.map((v, i) => ({ ...v, id: v.id || `virt:${i + 1}${Date.now() % 1000}` })); st.rev++; return { ok: true, result: st.virtual }; }
     else if (path === "/api/dustclear") st.dustUntil = body.cancel ? 0 : Date.now() + 60000;
     else if (path === "/api/openrgb") { const { device, ...cfg } = body; st.settings.openrgb[device] = cfg; st.orgbActive[device] = body.mode === "temperature" ? "Direct" : body.mode; }
     else if (path === "/api/lighting/sync") { st.rev++; return { ok: true, result: { devices: 3, errors: [] } }; }
@@ -686,7 +695,8 @@ function drawChart() {
 addEventListener("resize", drawChart);
 
 /* ------------------------------------------------------------------ curve editor */
-function curveEditor({ points, domain, floor, color, now, onChange }) {
+function curveEditor({ points, domain, floor, color, now, onChange, delta = false }) {
+  const tl = c => delta ? dDeg(c).replace(/\.0$/, "") : tC(c, 0);  // axis and point labels in the chosen unit
   const W = 320, H = 170, L = 30, R = 16, T = 10, B = 24;
   const [t0, t1] = domain;
   const X = t => L + (W - L - R) * (t - t0) / (t1 - t0), Y = d => T + (H - T - B) * (1 - d / 100);
@@ -701,12 +711,12 @@ function curveEditor({ points, domain, floor, color, now, onChange }) {
     const grid = mk("g", { class: "grid" });
     for (let d = 0; d <= 100; d += 25) { grid.append(mk("line", { x1: L, x2: W - R, y1: Y(d), y2: Y(d) })); const tx = mk("text", { x: 4, y: Y(d) + 3 }); tx.textContent = d + "%"; svg.append(tx); }
     const tstep = (t1 - t0) > 50 ? 20 : 10;
-    for (let t = Math.ceil(t0 / tstep) * tstep; t <= t1; t += tstep) { grid.append(mk("line", { x1: X(t), x2: X(t), y1: T, y2: H - B })); const tx = mk("text", { x: X(t) - 8, y: H - 8 }); tx.textContent = tC(t, 0) + "°"; svg.append(tx); }
+    for (let t = Math.ceil(t0 / tstep) * tstep; t <= t1; t += tstep) { grid.append(mk("line", { x1: X(t), x2: X(t), y1: T, y2: H - B })); const tx = mk("text", { x: X(t) - 8, y: H - 8 }); tx.textContent = tl(t) + "°"; svg.append(tx); }
     svg.prepend(grid);
     if (floor > 0) svg.append(mk("rect", { x: L, y: Y(floor), width: W - L - R, height: Y(0) - Y(floor), fill: "#ff5d6c14" }));
     if (now != null && now >= t0 && now <= t1) {
       svg.append(mk("line", { x1: X(now), x2: X(now), y1: T, y2: H - B, stroke: "#e7eaee66", "stroke-dasharray": "3 3" }));
-      const tx = mk("text", { x: Math.min(X(now) + 4, W - R - 34), y: T + 10 }); tx.textContent = `now ${tC(now, 0)}°`; svg.append(tx);
+      const tx = mk("text", { x: Math.min(X(now) + 4, W - R - 34), y: T + 10 }); tx.textContent = `now ${tl(now)}°`; svg.append(tx);
     }
     const ext = [[t0, points[0][1]], ...points, [t1, points[points.length - 1][1]]];
     svg.append(mk("polyline", { points: ext.map(p => `${X(p[0])},${Y(p[1])}`).join(" "), fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linejoin": "round" }));
@@ -715,7 +725,7 @@ function curveEditor({ points, domain, floor, color, now, onChange }) {
       c.addEventListener("pointerdown", e => { drag = sel = i; svg.setPointerCapture(e.pointerId); draw(); e.preventDefault(); });
       svg.append(c);
     });
-    list.replaceChildren(...points.map((p, i) => el("span", { class: "p" + (i === sel ? " sel" : ""), onclick: () => { sel = i; draw(); } }, `${tC(p[0], 0)}° → ${p[1]}%`)));
+    list.replaceChildren(...points.map((p, i) => el("span", { class: "p" + (i === sel ? " sel" : ""), onclick: () => { sel = i; draw(); } }, `${tl(p[0])}° → ${p[1]}%`)));
   }
   svg.addEventListener("pointermove", e => {
     if (drag < 0) return;
@@ -757,6 +767,7 @@ const srcById = id => (S?.sources || []).find(s => s.id === id);
 const srcShort = id => { const c = COMB(id); const one = i => (srcById(i)?.label || i).split(" · ")[0];
   return c ? `${c.how === "max" ? "hottest of" : "avg of"} ${c.ids.map(one).join(" + ")}` : srcById(id) ? one(id) : ""; };
 const isLiquid = id => (id || "").startsWith("liquid:");
+const isDelta = id => srcById(id)?.how === "diff";  // a difference sensor: a few degrees, not a reading
 function defaultSource(ch) {
   const ids = (S.sources || []).map(s => s.id);
   if (ch.backend === "liquidctl") { const l = "liquid:" + ch.group_id; if (ids.includes(l)) return l; }
@@ -768,6 +779,7 @@ function defaultSource(ch) {
 }
 function defaultPoints(ch, mode, source) {
   if (mode === "hardware") return structuredClone(DEFAULT_CURVES[`${ch.kind === "pump" ? "pump" : "fan"}/liquid`]);
+  if (isDelta(source)) return [[2, ch.floor], [5, 50], [10, 100]];
   if (isLiquid(source)) return ch.kind === "pump" ? [[25, 60], [35, 75], [45, 100]] : [[25, 30], [32, 45], [38, 70], [45, 100]];
   if (ch.kind === "gpu") return [[40, 30], [55, 40], [65, 60], [75, 80], [85, 100]];
   return structuredClone(DEFAULT_CURVES["fan/cpu"]);
@@ -809,7 +821,7 @@ function channelEditor(ch, rerender) {
       const [a, b] = c.ids;
       const setSrc = (a, b, how) => { e.source = b && b !== a ? `${how}:${a}|${b}` : a; rerender(); };
       const opts = (sel, none) => [none ? el("option", { value: "", selected: !sel }, "nothing else") : null,
-        ...(S.sources || []).map(s => el("option", { value: s.id, selected: s.id === sel }, `${s.label}${s.value != null ? ` — ${tC(s.value, 0)}°` : ""}`))];
+        ...(S.sources || []).map(s => el("option", { value: s.id, selected: s.id === sel }, `${s.label}${s.value != null ? ` — ${s.how === "diff" ? dDeg(s.value) : tC(s.value, 0)}°` : ""}`))];
       const num = (val, max, unit, set, title) => el("span", { title }, el("input", { type: "number", min: 0, max, step: unit === "s" ? 1 : 0.5, value: val, style: "width:72px;flex:none",
         onchange: ev => set(Math.min(max, Math.max(0, +ev.target.value || 0))) }), " " + unit);
       box.append(
@@ -828,11 +840,11 @@ function channelEditor(ch, rerender) {
           num(e.down, 100, "% a second", v => { e.down = v; }, "Fastest the fans may slow down, e.g. 1 so they don't drop after a short load; 0 = no limit")));
     }
     const liquid = e.mode === "hardware" || isLiquid(e.source);
-    const domain = liquid ? [20, 60] : [20, 100];
+    const domain = isDelta(e.source) ? [0, 30] : liquid ? [20, 60] : [20, 100];
     const pts = curvePoints(ch, e);
     for (const p of pts) { p[0] = Math.min(domain[1], Math.max(domain[0], p[0])); p[1] = Math.max(ch.floor, p[1]); }
     const now = e.mode === "curve" ? srcValue(e.source, i => srcById(i)?.value) : srcById("liquid:" + ch.group_id)?.value;
-    box.append(curveEditor({ points: pts, domain, floor: ch.floor, color: liquid ? "#3fb8e8" : (ch.kind === "gpu" ? "#3ddc97" : "#ff8a3d"), now, onChange: () => {} }));
+    box.append(curveEditor({ points: pts, domain, floor: ch.floor, color: liquid ? "#3fb8e8" : (ch.kind === "gpu" ? "#3ddc97" : "#ff8a3d"), now, onChange: () => {}, delta: isDelta(e.source) }));
   }
   const btn = el("button", { class: "btn primary", disabled: !ch.writable && e.mode !== "auto", onclick: ev => {
     const body = { id: ch.id, mode: e.mode };
@@ -924,6 +936,10 @@ function updateReadouts() {
     const du = document.querySelector(`[data-duty="${CSS.escape(ch.id)}"]`);
     if (du) du.textContent = ch.duty != null ? Math.round(ch.duty) + "%" : "–";
   }
+  for (const v of (S.sources || []).filter(s => s.kind === "virtual")) {
+    const b = document.querySelector(`[data-virt="${CSS.escape(v.id)}"]`);
+    if (b) b.textContent = virtValue(v);
+  }
   if (appear) renderControls();
 }
 
@@ -997,9 +1013,14 @@ const ANIMATED = m => !["off", "fixed", "super-fixed"].includes(m);
 const tempOf = cfg => cfg?.mode === "temperature" ? { source: cfg.source, colors: [...cfg.colors], range: [...cfg.range] }
   : { source: (S.sources || []).some(s => s.id === "cpu") ? "cpu" : S.sources?.[0]?.id, colors: ["#3fb8e8", "#ffd23f", "#ff2d2d"], range: [40, 80] };
 function tempRows(t, rerender) {
-  const deg = i => tInput(t.range[i], 0, 120, i ? "Hot temperature" : "Cool temperature", v => (t.range[i] = v));
+  const delta = isDelta(t.source);
+  const deg = i => tInput(t.range[i], 0, delta ? 50 : 120, i ? "Hot temperature" : "Cool temperature", v => (t.range[i] = v), delta);
   return [
-    el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => (t.source = ev.target.value) },
+    el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => {
+      t.source = ev.target.value;
+      if (isDelta(t.source) !== delta) t.range = isDelta(t.source) ? [2, 15] : [40, 80];  // a difference is a few degrees
+      rerender();
+    } },
       (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === t.source }, s.label)))),
     el("div", { class: "row" }, el("label", {}, "Cool → hot"), el("div", { class: "colors" },
       t.colors.map((c, i) => el("input", { type: "color", value: c, "aria-label": `Colour ${i + 1}`, oninput: ev => { t.colors[i] = ev.target.value; } })),
@@ -1053,8 +1074,14 @@ function signalCard() {
       tick("A fan or pump stopped", e.stall, v => (e.stall = v)),
       tick("ThermalHub lost a device", e.lost, v => (e.lost = v)),
       el("div", { class: "inl" }, tick("Temperature over", !!e.temp, v => (e.temp = v ? { ...e.t } : null)),
-        tInput(e.t.above, 30, 110, "Limit", v => { e.t.above = v; if (e.temp) e.temp.above = v; }), U())),
-    e.temp ? el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => { e.t.source = e.temp.source = ev.target.value; } },
+        isDelta(e.t.source) ? tInput(e.t.above, 1, 50, "Limit", v => { e.t.above = v; if (e.temp) e.temp.above = v; }, true)
+          : tInput(e.t.above, 30, 110, "Limit", v => { e.t.above = v; if (e.temp) e.temp.above = v; }), U())),
+    e.temp ? el("div", { class: "row" }, el("label", {}, "Sensor"), el("select", { onchange: ev => {
+      const was = isDelta(e.t.source);
+      e.t.source = e.temp.source = ev.target.value;
+      if (isDelta(e.t.source) !== was) e.t.above = e.temp.above = isDelta(e.t.source) ? 15 : 85;  // a difference is a few degrees
+      rerender();
+    } },
       (S.sources || []).map(s => el("option", { value: s.id, selected: s.id === e.temp.source }, s.label)))) : null,
     el("div", { class: "row" }, el("label", {}, "Color"), el("div", { class: "colors" }, el("input", { type: "color", value: e.color, oninput: ev => (e.color = ev.target.value) }),
       tick("Flash", e.flash, v => (e.flash = v)))),
@@ -1222,6 +1249,36 @@ async function lcdPicture(dev, input) {
   apply("/api/lcd", { device: dev.key, action: "image", value: c.toDataURL("image/jpeg", 0.92) }, "Picture sent to the pump screen", input.parentElement);
 }
 
+// Virtual sensors (#37): a difference (A − B, e.g. coolant − case air) or an offset (A + n °C).
+const dDeg = c => (unitF ? c * 1.8 : +c).toFixed(1);  // a temperature difference in the chosen unit
+const virtValue = v => v.value == null ? "no reading" : v.how === "diff" ? `${dDeg(v.value)} ${U()}` : `${tC(v.value)} ${U()}`;
+function virtualCard() {
+  const virt = (S.sources || []).filter(s => s.kind === "virtual"), real = (S.sources || []).filter(s => s.kind !== "virtual");
+  const ro = S.access === "read", name = id => (srcById(id)?.label || id).split(" · ").pop();
+  const card = el("div", { class: "card" }), rerender = () => card.replaceWith(virtualCard());
+  const send = (list, msg, btn) => apply("/api/virtual", { sensors: list.map(v => ({ id: v.id, name: v.name, kind: v.how, a: v.a, b: v.b, n: v.n })) }, msg, btn).then(() => delete edits.virt);
+  const e = edits.virt ||= { name: "", how: "diff", a: real.find(s => isLiquid(s.id))?.id || "cpu", b: real.find(s => s.id.startsWith("hwt:"))?.id || "", n: 0 };
+  const sel = (val, set) => el("select", { onchange: ev => set(ev.target.value) }, real.map(s => el("option", { value: s.id, selected: s.id === val }, s.label)));
+  card.append(el("h2", {}, "Virtual sensors"),
+    el("p", { class: "desc" }, "A sensor made from others, to use like any sensor. A difference such as coolant − case air suits radiator fans; an offset corrects a sensor that reads a few degrees high."),
+    ...virt.map(v => el("div", { class: "preset" },
+      el("span", { title: v.how === "diff" ? `${srcById(v.a)?.label} − ${srcById(v.b)?.label}` : "" }, v.name, el("small", { class: "muted" },
+        v.how === "diff" ? `  ${name(v.a)} − ${name(v.b)}` : `  ${name(v.a)} ${v.n < 0 ? "−" : "+"} ${dDeg(Math.abs(v.n))}°`)),
+      el("b", { "data-virt": v.id }, virtValue(v)),
+      ro ? null : delBtn(`Remove ${v.name}`, ev => send(virt.filter(x => x !== v), `${v.name} removed`, ev.currentTarget)))),
+    virt.some(v => v.how === "diff" && !srcById(v.b)?.id.startsWith("liquid:")) ? el("p", { class: "hint" },
+      "B is a board or chip sensor, so it only approximates the air around the radiator. A fan curve on coolant − air also partly reacts to its own fans: keep it gentle.") : null);
+  if (!ro && real.length > 1) card.append(
+    el("div", { class: "row" }, el("label", {}, "Name"), el("input", { type: "text", maxlength: 40, placeholder: "e.g. Coolant over air", value: e.name, oninput: ev => (e.name = ev.target.value) })),
+    el("div", { class: "row" }, el("label", {}, "Kind"), el("div", { class: "seg", style: "margin:0" }, [["diff", "Difference"], ["offset", "Offset"]].map(([k, t]) =>
+      el("button", { class: e.how === k ? "on" : "", onclick: () => { e.how = k; rerender(); } }, t)))),
+    el("div", { class: "row" }, el("label", {}, e.how === "diff" ? "A" : "Sensor"), sel(e.a, v => (e.a = v))),
+    e.how === "diff" ? el("div", { class: "row" }, el("label", {}, "minus B"), sel(e.b, v => (e.b = v)))
+      : el("div", { class: "row" }, el("label", {}, "plus"), el("span", {}, el("input", { type: "number", step: 0.5, min: -30, max: 30, value: dDeg(e.n), style: "width:80px;flex:none",
+        onchange: ev => (e.n = +(unitF ? ev.target.value / 1.8 : +ev.target.value).toFixed(1)) }), " " + U())),
+    el("div", { class: "actions" }, el("button", { class: "btn primary", onclick: ev => send([...virt, { name: e.name.trim(), how: e.how, a: e.a, b: e.how === "diff" ? e.b : undefined, n: e.how === "offset" ? e.n : undefined }], `${e.name.trim() || "Sensor"} added`, ev.target) }, "Add")));
+  return card;
+}
 function renderControls() {
   const box = $("#controls"); box.replaceChildren();
   const chans = S.channels || [];
@@ -1236,6 +1293,7 @@ function renderControls() {
   const groups = new Map();
   for (const ch of chans.filter(c => c.backend !== "liquidctl")) { if (!groups.has(ch.group_id)) groups.set(ch.group_id, []); groups.get(ch.group_id).push(ch); }
   for (const g of groups.values()) box.append(groupCard(g));
+  box.append(virtualCard());
   if (!groups.size) box.append(el("div", { class: "card" }, el("h2", {}, "Case & GPU fans"),
     el("p", { class: "desc" }, "No motherboard or GPU fan controls found. Run ", el("code", {}, "sudo thermalhub-setup"), " on the PC: it detects and loads your board's fan-controller driver."),
     S.nvidia ? el("p", { class: "desc" }, "NVIDIA: " + S.nvidia) : null));

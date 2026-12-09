@@ -174,6 +174,7 @@ class Controller:
         for k in ("channels", "color", "lcd", "openrgb", "presets", "hw_original"):
             st.setdefault(k, {})
         st.setdefault("schedule", [])
+        st.setdefault("virtual", [])
         st.setdefault("calibration", {})
         st.setdefault("health", {})
         st["signal"] = {**SIGNAL, **st.get("signal", {})}
@@ -215,6 +216,12 @@ class Controller:
             vals[s["id"]] = s["value"]
         for t in self.sysmon.data.get("temps", []):
             vals[t["id"]] = t["value"]
+        for v in self.state.get("virtual", []):  # #37: made from real sensors, so order doesn't matter
+            a, b = vals.get(v["a"]), vals.get(v.get("b"))
+            if a is None or (v["kind"] == "diff" and b is None):
+                vals[v["id"]] = None  # no reading: a curve on it runs at 100 %
+            else:
+                vals[v["id"]] = a - b if v["kind"] == "diff" else a + v["n"]
         self.src_values = vals
         for sid, v in vals.items():
             self.emas.setdefault(sid, Ema()).update(v)
@@ -238,7 +245,66 @@ class Controller:
                     "value": t["value"],
                 }
             )
+        for v in self.state.get("virtual", []):
+            out.append(
+                {**v, "label": v["name"], "kind": "virtual", "how": v["kind"], "value": jsonable(self.src_values.get(v["id"]))}
+            )
         return out
+
+    VIRTUAL_MAX = 8
+
+    def _is_delta(self, src):
+        """A difference sensor (#37): its numbers are differences, written with a sign."""
+        return any(v["id"] == src and v["kind"] == "diff" for v in self.state.get("virtual", []))
+
+    def set_virtual(self, body):
+        """#37: replace the virtual sensors. Each is {"name", "kind": "diff", "a", "b"} (A − B, e.g.
+        coolant − air) or {"name", "kind": "offset", "a", "n"} (A + n °C), made from real sensors.
+        One keeps its "id" (virt:N) if given; one that is removed must not be in use."""
+        sensors = body.get("sensors")
+        if not isinstance(sensors, list) or len(sensors) > self.VIRTUAL_MAX:
+            raise ApiError(f"sensors must be a list of at most {self.VIRTUAL_MAX}")
+        with self.lock:
+            real = {s["id"] for s in self.sources() if s["kind"] != "virtual"}
+            old = {v["id"] for v in self.state["virtual"]}
+            taken = {v.get("id") for v in sensors if v.get("id") in old}
+            n, out = 1, []
+            for v in sensors:
+                name = str(v.get("name") or "").strip()
+                if not 1 <= len(name) <= 40:
+                    raise ApiError("each virtual sensor needs a name of 1-40 characters")
+                kind, a = v.get("kind"), v.get("a")
+                if a not in real:
+                    raise ApiError(f"{name}: unknown sensor '{a}'")
+                vid = v.get("id") if v.get("id") in old else None
+                while not vid:  # a new one gets the first free virt:N, never a removed one's id
+                    vid = None if f"virt:{n}" in old | taken else f"virt:{n}"
+                    n += 1
+                taken.add(vid)
+                if kind == "diff":
+                    if v.get("b") not in real or v["b"] == a:
+                        raise ApiError(f"{name}: B must be another sensor")
+                    out.append({"id": vid, "name": name, "kind": "diff", "a": a, "b": v["b"]})
+                elif kind == "offset":
+                    try:
+                        off = round(float(v.get("n")), 1)
+                    except (TypeError, ValueError):
+                        raise ApiError(f"{name}: the offset must be a number") from None
+                    if not -30 <= off <= 30:
+                        raise ApiError(f"{name}: the offset must be -30 to 30 °C")
+                    out.append({"id": vid, "name": name, "kind": "offset", "a": a, "n": off})
+                else:
+                    raise ApiError(f"{name}: kind must be diff or offset")
+            used = json.dumps({k: self.state.get(k) for k in ("channels", "color", "openrgb", "signal", "lcd", "presets")})
+            for gone in old - {v["id"] for v in out}:
+                if re.search(rf"(?<!\w){re.escape(gone)}(?!\d)", used):  # alone, or in max:/avg:
+                    name = next(v["name"] for v in self.state["virtual"] if v["id"] == gone)
+                    raise ApiError(f"{name} is in use (a curve, lighting, the pump screen or a preset): change that first", 409)
+            self.state["virtual"] = out
+            self._refresh_sources()
+            self.save()
+            self.rev += 1
+            return out
 
     def source_value(self, src):
         """Smoothed reading of a source id, or of a combined one: max:a|b or avg:a|b.
@@ -468,11 +534,12 @@ class Controller:
                 if w["temp"] is None:
                     text = f"{name} has no reading, so it runs at 100 %"
                 else:
-                    parts = [f"{name} is {w['temp']:.1f} °C"]
+                    f = "+.1f" if self._is_delta(w["source"]) else ".1f"  # a signed number is a difference
+                    parts = [f"{name} is {w['temp']:{f}} °C"]
                     if w["eased"] != w["temp"]:
-                        parts.append(f"eased to {w['eased']:.1f} °C by the {cfg['response']:g} s response time")
+                        parts.append(f"eased to {w['eased']:{f}} °C by the {cfg['response']:g} s response time")
                     if w["used"] != w["eased"]:
-                        parts.append(f"hysteresis holds {w['used']:.1f} °C until it moves {cfg['hysteresis']:g} °C")
+                        parts.append(f"hysteresis holds {w['used']:{f}} °C until it moves {cfg['hysteresis']:g} °C")
                     text = ", ".join(parts) + f" → {w['curve']} % on the curve"
                     if w["target"] > w["curve"]:
                         text += f", raised to the {w['target']} % minimum"
@@ -687,7 +754,7 @@ class Controller:
         if sig["lost"] and lost:
             return f"Device lost: {', '.join(lost)}"
         if t and self.sig_hot:
-            return f"{self._src_label(t['source'])} is over {t['above']} °C"
+            return f"{self._src_label(t['source'])} is over {t['above']:{'+' if self._is_delta(t['source']) else ''}} °C"
         return None
 
     def _signal_targets(self):
@@ -808,8 +875,9 @@ class Controller:
                         above = int(t.get("above"))
                     except (TypeError, ValueError):
                         raise ApiError("above must be °C") from None
-                    if not 30 <= above <= 110:
-                        raise ApiError("above must be 30-110 °C")
+                    lo, hi = (1, 50) if self._is_delta(t["source"]) else (30, 110)  # a difference sensor: a few degrees
+                    if not lo <= above <= hi:
+                        raise ApiError(f"above must be {lo}-{hi} °C")
                     t = {"source": t["source"], "above": above}
                 sig["temp"] = t
             if "devices" in body:

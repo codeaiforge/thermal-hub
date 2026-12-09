@@ -586,3 +586,69 @@ def test_setup_says_who_can_open_the_dashboard(make_controller, cfg):
     assert access()["status"] == "info" and "HTTPS" in access()["title"]
     cfg.update(bind="127.0.0.1", tls_cert="", tls_key="")
     assert access()["title"] == "Dashboard on this PC only"
+
+
+def test_virtual_sensors(make_controller, hwmon):
+    """#37: difference and offset sensors, usable like any sensor, kept, and not removable in use."""
+    import pytest
+
+    from thermalhub.util import ApiError
+
+    ctl = make_controller(with_lc=False)
+    real = {s["id"]: s["value"] for s in ctl.sources()}
+    sys_t = next(i for i in real if i.startswith("hwt:nct"))  # SYSTIN 33 °C
+    out = ctl.set_virtual(
+        {"sensors": [
+            {"name": "CPU over case", "kind": "diff", "a": "cpu", "b": sys_t},
+            {"name": "CPU reads high", "kind": "offset", "a": "cpu", "n": -3},
+        ]}
+    )  # fmt: skip
+    assert [v["id"] for v in out] == ["virt:1", "virt:2"]
+    vals = {s["id"]: s for s in ctl.sources()}
+    assert vals["virt:1"]["value"] == pytest.approx(real["cpu"] - real[sys_t])
+    assert vals["virt:2"]["value"] == pytest.approx(real["cpu"] - 3)
+    assert vals["virt:1"]["kind"] == "virtual" and vals["virt:1"]["label"] == "CPU over case"
+
+    # a curve can follow it; then it can't be removed
+    ctl.set_channel({"id": "hw:nct6798.hwmon1:pwm1", "mode": "curve", "source": "max:virt:2|cpu", "points": [[5, 30], [80, 100]]})
+    with pytest.raises(ApiError) as e:
+        ctl.set_virtual({"sensors": [out[0]]})
+    assert e.value.code == 409
+    ctl.set_virtual({"sensors": out})  # unchanged list is fine; ids kept
+    assert [v["id"] for v in ctl.state["virtual"]] == ["virt:1", "virt:2"]
+
+    for bad in (
+        {"name": "x", "kind": "diff", "a": "cpu", "b": "cpu"},
+        {"name": "x", "kind": "diff", "a": "cpu", "b": "virt:2"},  # only real sensors
+        {"name": "x", "kind": "offset", "a": "cpu", "n": 40},
+        {"name": "", "kind": "offset", "a": "cpu", "n": 1},
+    ):
+        with pytest.raises(ApiError):
+            ctl.set_virtual({"sensors": [*out, bad]})
+
+
+def test_difference_sensor_reads_signed_in_why(make_controller, hwmon):
+    """A difference is written with a sign, so the dashboard converts it to °F as a difference."""
+    ctl = make_controller(with_lc=False)
+    sys_t = next(s["id"] for s in ctl.sources() if s["id"].startswith("hwt:nct"))
+    ctl.set_virtual({"sensors": [{"name": "CPU over case", "kind": "diff", "a": "cpu", "b": sys_t}]})
+    ch = ctl.channels()["hw:nct6798.hwmon1:pwm1"]
+    cfg = ctl.set_channel({"id": ch.id, "mode": "curve", "source": "virt:1", "points": [[5, 30], [30, 100]]})
+    assert "CPU over case is +19.0 °C" in ctl.why(ch, cfg)["text"]  # 52 - 33
+
+
+def test_alert_limit_on_a_difference_sensor(make_controller, hwmon):
+    """A difference sensor's alert limit is a few degrees (1-50), a reading's 30-110."""
+    import pytest
+
+    from thermalhub.util import ApiError
+
+    ctl = make_controller(with_lc=False)
+    sys_t = next(s["id"] for s in ctl.sources() if s["id"].startswith("hwt:nct"))
+    ctl.set_virtual({"sensors": [{"name": "CPU over case", "kind": "diff", "a": "cpu", "b": sys_t}]})
+    ctl.set_signal({"enabled": True, "temp": {"source": "virt:1", "above": 15}})
+    assert ctl.state["signal"]["temp"] == {"source": "virt:1", "above": 15}
+    with pytest.raises(ApiError):
+        ctl.set_signal({"temp": {"source": "cpu", "above": 15}})
+    ctl.signal = ctl._signal_reason()
+    assert ctl.signal == "CPU over case is over +15 °C"  # 52 - 33 = 19: signed, as a difference
