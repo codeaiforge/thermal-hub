@@ -13,6 +13,11 @@ All notable changes to ThermalHub are documented here. The format follows
   or coolant that idles 6 °C warmer, raises an alert in the banner, the webhook and MQTT, with a
   suggestion (clean the filters, check the pump). Baselines survive restarts and upgrades;
   Reset learns again after replacing a fan (#22).
+- **Other PCs**: add other PCs that run ThermalHub by their dashboard link (full or read-only);
+  one row each shows its hottest temperature, fans turning, alerts and whether it is reachable,
+  and Open goes to its own dashboard. Kept in the browser; the browser reads each PC directly, so
+  `GET /api/state` now allows cross-origin reads (token still required). Settings can show this
+  PC's full-control link (#26).
 
 ### Fixed
 

@@ -33,6 +33,12 @@ History columns are `temp:<source id>`, `rpm:<channel id>` and `duty:<channel id
 kept in memory, so it starts again when the service restarts. `/metrics` needs the token like
 every other route; in Prometheus use `authorization: {credentials: <token>}` in the scrape config.
 
+`GET /api/state` and `/api/health` answer cross-origin requests (`Access-Control-Allow-Origin: *`,
+with a preflight that allows only `GET` and the `Authorization` header), so another PC's dashboard
+can show this one in its Other PCs card. The token is still required and no cookies are used;
+every other route, and every change, stays same-origin. A dashboard served over HTTPS cannot read
+a PC that only speaks plain HTTP (the browser blocks mixed content).
+
 `/api/state` contains `channels` (id, group, label, kind, rpm, duty, modes, floor, writable,
 note, setting), `sources` (temperature sources: id, label, kind, value), `devices` (liquidctl
 devices with status, lighting channels and modes, LCD), `openrgb`, `system`, `settings`,

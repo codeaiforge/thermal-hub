@@ -26,6 +26,11 @@ def wrap_tls(httpd, cert, key):
     httpd.socket = tls.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
 
 
+# Routes another PC's dashboard may read from the browser (Other PCs card). The token still decides
+# access; no cookies are used, so "*" lets no page read anything without one. Controls stay same-origin.
+SHARED = ("/api/health", "/api/state")
+
+
 def make_handler(ctl, cfg):
     web_dir = os.path.realpath(cfg["web_dir"])
 
@@ -44,6 +49,8 @@ def make_handler(ctl, cfg):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            if self.command == "GET" and urlparse(self.path).path in SHARED:
+                self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             self.wfile.write(body)
 
@@ -153,6 +160,19 @@ def make_handler(ctl, cfg):
             if u.path.startswith("/api/") or u.path == "/metrics":
                 return self._api("GET", u.path, u.query)
             return self._static(u.path)
+
+        def do_OPTIONS(self):
+            """CORS preflight for the routes another PC's dashboard reads (GET only, with a token)."""
+            if urlparse(self.path).path not in SHARED:
+                return self._send(404, {"error": "not found"})
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET")
+            self.send_header("Access-Control-Allow-Headers", "Authorization")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self):
             return self._api("POST", urlparse(self.path).path)

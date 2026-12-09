@@ -110,6 +110,10 @@ input[type=text],input[type=password],input[type=number],input[type=time]{color-
 .presets{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .preset{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 8px 7px 12px}
 .preset span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc{flex-wrap:wrap}
+.pc a.btn{text-decoration:none;color:inherit}
+.pc .pcd{flex-basis:100%;color:var(--muted);font-size:12px;margin:-2px 0 2px 16px}
+.pc .pcd.bad{color:var(--warn)}
 .info{font-size:12.5px;color:var(--muted);margin:4px 0 0;padding-left:0;list-style:none}
 .info li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding:4px 0}
 .info li b{color:var(--text);font-weight:500;text-align:right}
@@ -232,6 +236,12 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
       <h2>Devices</h2>
       <div id="devInfo"><div class="empty">No devices yet.</div></div>
       <div class="actions"><button class="btn sm" id="tokenBtn">Change token</button><button class="btn sm" id="reconnect">Reconnect</button></div>
+    </div>
+    <div class="card">
+      <h2>Other PCs</h2>
+      <p class="desc">Watch other PCs that run ThermalHub. Paste the dashboard link from that PC's Settings (full or read-only); it is kept in this browser only.</p>
+      <div class="row"><input type="url" id="pcLink" placeholder="http://nas:8420/#token=…" aria-label="Link to another PC's dashboard"><button class="btn primary" id="pcAdd">Add</button></div>
+      <div class="presets" id="pcList"></div>
     </div>
   </section>
 </div>
@@ -1302,6 +1312,10 @@ function renderSettings() {
       el("p", { class: "hint" }, "Address and port are set in ", el("code", {}, m.config_file || "/etc/thermalhub/config.json"), " so a typo here can't lock you out."),
       el("div", { class: "actions" },
         el("button", { class: "btn sm", onclick: showToken }, "Enter token"),
+        el("button", { class: "btn sm", title: "For another PC's Other PCs card: opens this dashboard with full control", onclick: ev => {
+          const link = `${location.origin}/#token=${encodeURIComponent(token)}`;
+          ev.currentTarget.replaceWith(el("div", { class: "fix" }, el("code", {}, link), copyBtn(link)));
+        } }, "Show link with full control"),
         el("button", { class: "btn sm danger", onclick: async ev => {
           const b = ev.currentTarget;
           if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Other devices will need the new token — confirm"; setTimeout(() => { delete b.dataset.armed; b.textContent = "New token"; }, 4000); return; }
@@ -1348,6 +1362,48 @@ $("#presetSave").onclick = async ev => {
   await apply("/api/presets", { name }, `Saved “${name}”`, ev.target); $("#presetName").value = "";
 };
 
+/* ------------------------------------------------------------------ other PCs */
+// Each PC's dashboard link (origin + token) is kept in this browser; its /api/state is read directly
+// (the service allows that cross-origin, token still required). Controls open that PC's own dashboard.
+let pcs = []; try { pcs = JSON.parse(store.get("thermalhub.pcs") || "[]"); } catch {}
+const pcSeen = {};  // origin -> {s} or {err}
+async function pollPc(p) {
+  try {
+    const r = await fetch(p.url + "/api/state", { headers: { Authorization: "Bearer " + p.token }, cache: "no-store", signal: AbortSignal.timeout(4000) });
+    if (r.status === 401) throw new Error("Its token was refused: copy the link again from its Settings");
+    if (!r.ok) throw new Error("error " + r.status);
+    pcSeen[p.url] = { s: await r.json() };
+  } catch (e) {
+    pcSeen[p.url] = { err: e instanceof TypeError || e.name === "TimeoutError" ? "Not reachable (off, another network, or a ThermalHub older than 0.6)" : e.message };
+  }
+}
+function pcRow(p) {
+  const { s, err } = pcSeen[p.url] || {}, host = new URL(p.url).host;
+  const al = s?.alerts || [], hot = (s?.sources || []).filter(x => x.value != null).sort((a, b) => b.value - a.value)[0];
+  const spin = (s?.channels || []).filter(c => c.rpm > 0).length;
+  const detail = err || (!s ? "Connecting…"
+    : [hot ? `Hottest ${hot.label} ${hot.value.toFixed(0)} °C` : "No temperatures", `${spin} fan${spin === 1 ? "" : "s"} turning`,
+       al.length ? `⚠ ${al[0].message}` + (al.length > 1 ? ` (+${al.length - 1})` : "") : "no alerts"].join(" · "));
+  return el("div", { class: "preset pc" },
+    el("i", { class: "dot " + (err ? "bad" : !s ? "" : al.length ? "warn" : "live") }),
+    el("span", { title: p.url }, s?.system?.hostname || host, s?.access === "read" ? " · read-only" : ""),
+    el("a", { class: "btn sm", href: `${p.url}/#token=${encodeURIComponent(p.token)}`, target: "_blank", rel: "noopener noreferrer" }, "Open"),
+    el("button", { class: "btn sm", "aria-label": "Remove " + host, onclick: () => { pcs = pcs.filter(x => x !== p); store.set("thermalhub.pcs", JSON.stringify(pcs)); renderPcs(); } }, "✕"),
+    el("div", { class: "pcd" + (err || al.length ? " bad" : "") }, detail));
+}
+function renderPcs() {
+  $("#pcList").replaceChildren(...(pcs.length ? pcs.map(pcRow) : [el("div", { class: "empty" }, "No other PCs yet.")]));
+}
+async function pollPcs() { await Promise.all(pcs.map(pollPc)); renderPcs(); }
+$("#pcAdd").onclick = () => {
+  let u; try { u = new URL($("#pcLink").value.trim()); } catch {}
+  if (!u || !/^https?:$/.test(u.protocol)) return toast("Paste a link like http://nas:8420/#token=…", true);
+  const tok = decodeURIComponent(u.hash.match(/token=([^&]+)/)?.[1] || "");
+  if (!tok) return toast("That link has no token: copy it from that PC's Settings", true);
+  pcs = pcs.filter(p => p.url !== u.origin).concat({ url: u.origin, token: tok });
+  store.set("thermalhub.pcs", JSON.stringify(pcs)); $("#pcLink").value = ""; pollPcs();
+};
+
 (async function boot() {
   const m = location.hash.match(/token=([^&]+)/);
   if (m) { token = decodeURIComponent(m[1]); store.set("thermalhub.token", token); history.replaceState(null, "", location.pathname + location.search); }
@@ -1362,6 +1418,7 @@ $("#presetSave").onclick = async ev => {
   await poll(true);
   loadHistory();
   setInterval(poll, 2000);
+  pollPcs(); setInterval(pollPcs, 5000);
 })();
 </script>
 </body>

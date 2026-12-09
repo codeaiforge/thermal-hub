@@ -121,3 +121,24 @@ def test_https(make_controller, cfg, tmp_path):
         idle.close()
     finally:
         httpd.shutdown()
+
+
+def test_other_pcs_read_state_cross_origin_but_never_control(server):
+    url, cfg, _ = server
+
+    def req(path, method="GET", token=None):
+        r = urllib.request.Request(url + path, method=method, headers={"Origin": "http://desktop:8420"})
+        if token:
+            r.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(r) as resp:
+                return resp.status, resp.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers
+
+    status, h = req("/api/state", "OPTIONS")
+    assert status == 204 and h["Access-Control-Allow-Headers"] == "Authorization" and h["Access-Control-Allow-Methods"] == "GET"
+    assert req("/api/state", token=cfg["token"])[1]["Access-Control-Allow-Origin"] == "*"
+    assert req("/api/state")[0] == 401  # still needs the token
+    assert req("/api/channel", "OPTIONS")[0] == 404  # no cross-origin controls
+    assert "Access-Control-Allow-Origin" not in req("/api/settings", token=cfg["token"])[1]
