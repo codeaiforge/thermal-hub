@@ -5,7 +5,10 @@ After=network-online.target systemd-udev-settle.service
 Wants=network-online.target
 
 [Service]
-Type=simple
+# notify: the control loop pings systemd; if a pass hangs (say, on a stuck USB read) for
+# WatchdogSec, systemd kills it and ExecStopPost hands the fans back. Polls are 1-10 s.
+Type=notify
+WatchdogSec=60
 User=thermalhub
 Group=thermalhub
 ExecStart=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json

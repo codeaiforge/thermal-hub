@@ -552,3 +552,18 @@ def test_broken_config_exits_78_not_a_restart_loop(tmp_path):
         r = check(bad)
         assert r.returncode == 78, (bad, r.stderr)
         assert "config.json" in r.stderr
+
+
+def test_sd_notify_pings_systemd(tmp_path, monkeypatch):
+    import socket
+
+    from thermalhub.util import sd_notify
+
+    monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
+    sd_notify("WATCHDOG=1")  # not under systemd: nothing happens
+    path = str(tmp_path / "notify")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.bind(path)
+        monkeypatch.setenv("NOTIFY_SOCKET", path)
+        sd_notify("WATCHDOG=1")
+        assert s.recv(64) == b"WATCHDOG=1"

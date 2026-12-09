@@ -4,12 +4,27 @@
 
 import os
 import re
+import socket
 
 
 class ApiError(Exception):
     def __init__(self, msg, code=400):
         super().__init__(msg)
         self.code = code
+
+
+def sd_notify(msg):
+    """Tell systemd (Type=notify) READY=1 or WATCHDOG=1; does nothing when not run by systemd."""
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return
+    if addr[0] == "@":
+        addr = "\0" + addr[1:]  # abstract socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(msg.encode(), addr)
+    except OSError:
+        pass  # a missed ping is what the watchdog is for
 
 
 def read_text(path):

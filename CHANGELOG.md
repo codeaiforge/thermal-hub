@@ -6,6 +6,13 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- systemd watchdog: the control loop reports to systemd on every pass. If it hangs without
+  exiting (for example on a stuck USB read), systemd kills it after 60 s, the fans and pump are
+  handed back as after any stop, and the service restarts. Before, they stayed at the last
+  speed ThermalHub set until someone noticed (#29)
+
 ### Fixed
 
 - A broken config file no longer makes the service restart every 3 seconds forever: it exits

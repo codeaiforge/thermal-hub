@@ -22,7 +22,7 @@ from .lighting import temp_hex
 from .nvidia import NvBackend
 from .orgb import OrgbBackend
 from .sysmon import SystemMonitor, find_cpu_sensor
-from .util import ApiError, Ema, interpolate, jsonable, read_text
+from .util import ApiError, Ema, interpolate, jsonable, read_text, sd_notify
 
 
 def load_overrides_keys(path):
@@ -1492,6 +1492,7 @@ class Controller:
     # ------------------------------------------------------------------ loop
     def loop(self):
         while not self.stop.is_set():
+            sd_notify("WATCHDOG=1")  # from this loop, not a thread: a stuck pass stops the pings (#29)
             if self.lc.failed and time.monotonic() - self.last_connect > 60:
                 log.info("retrying devices that failed to connect")
                 self.need_reconnect = True

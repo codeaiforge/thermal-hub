@@ -103,6 +103,10 @@ flowchart TB
   for the chip family is used, else the fan is left at 100 %.
 * AIO channels that were on a ThermalHub `curve` receive the in-cooler fallback curve (or
   `release_duty` if the device has no curve memory).
+* A hang without exiting is covered by systemd: the unit is `Type=notify` with
+  `WatchdogSec=60`, and the poll loop (not a thread) sends `WATCHDOG=1` each pass. A pass stuck
+  for 60 s gets the process killed, which runs `ExecStopPost` (`--release`) and then a restart.
+  On nct6687d boards the driver's own lease (#25) hands those headers back sooner.
 * A broken config (bad JSON, short token, bad port, unreadable TLS files) exits with 78, and
   `RestartPreventExitStatus=78` stops the restart loop. `--release` still runs, with the
   defaults, so the fans are handed back. Setup runs `--check-config` before restarting.

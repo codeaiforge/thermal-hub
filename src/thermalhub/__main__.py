@@ -184,6 +184,9 @@ def main():
         ctl.stop.set()
         threading.Thread(target=httpd.shutdown, daemon=True).start()
 
+    from thermalhub.util import sd_notify
+
+    sd_notify("READY=1")
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
     log.info(
