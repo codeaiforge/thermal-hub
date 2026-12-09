@@ -113,6 +113,19 @@ def check_config(cfg):
             raise ValueError(f"'{k}' {cfg[k]} cannot be read")
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """A client that drops or speaks plain HTTP to the HTTPS port (an old http:// bookmark) is
+        one line, not a traceback; anything else keeps the traceback."""
+        import ssl
+
+        e = sys.exc_info()[1]
+        if isinstance(e, (ssl.SSLError, ConnectionError, TimeoutError)):
+            log.info("%s: %s", client_address[0], e)
+        else:
+            super().handle_error(request, client_address)
+
+
 def find_devices():
     from liquidctl import find_liquidctl_devices
 
@@ -170,7 +183,7 @@ def main():
     worker = threading.Thread(target=ctl.loop, name="poll", daemon=True)
     worker.start()
 
-    httpd = ThreadingHTTPServer((cfg["bind"], int(cfg["port"])), make_handler(ctl, cfg))
+    httpd = Server((cfg["bind"], int(cfg["port"])), make_handler(ctl, cfg))
     scheme = "http"
     if cfg.get("tls_cert") and cfg.get("tls_key"):
         from thermalhub.server import wrap_tls

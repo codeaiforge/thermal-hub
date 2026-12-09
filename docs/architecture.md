@@ -166,6 +166,20 @@ The service never needs root (except the NVIDIA opt-in):
 * `71-thermalhub-hwmon.rules` + `hwmon-perms.sh` — `pwmN` and `pwmN_enable` writable by the
   group (NZXT kernel hwmon drivers are skipped; liquidctl owns those devices).
 
-The unit uses `ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`, an empty capability set
-and restricted address families. `ProtectKernelTunables` is deliberately off because it makes
-`/sys` read-only.
+The unit uses `ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`, an empty capability set,
+restricted address families, `ProtectKernelLogs`, `ProtectHostname`, `RestrictRealtime`,
+`RestrictNamespaces`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` and
+`UMask=0077`. `systemd-analyze security thermalhub.service` scores it **2.9 OK** (it was 5.3
+MEDIUM before 0.7), measured on the dev machine with the NVIDIA drop-in, which runs it as root
+with only `CAP_SYS_ADMIN`; without the drop-in it runs as the `thermalhub` user and scores lower.
+Checked there with the Kraken, OpenRGB, nct6687d headers and NVIDIA fan control.
+
+Off on purpose, as the unit's comments say:
+
+* `ProtectKernelTunables`: makes `/sys` read-only, so no fan writes.
+* `ProtectClock`, `DeviceAllow`, `PrivateDevices`: a device allow-list would cut off the cooler
+  (`hidraw`, USB) and the NVIDIA GPU; `ProtectClock` implies `DeviceAllow=char-rtc r`.
+* `ProtectProc=invisible`: hides other fan tools from the conflict check.
+* `ProcSubset=pid`: hides `/proc/stat` (CPU load) and `/proc/driver/nvidia`.
+* `PrivateUsers`, `PrivateNetwork`, `IPAddressDeny`: hardware access as root, and a network
+  service.

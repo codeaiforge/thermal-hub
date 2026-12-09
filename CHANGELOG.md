@@ -8,6 +8,13 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Changed
 
+- The service unit is tighter: kernel logs, hostname, realtime scheduling and namespaces are
+  off limits, memory can't be both writable and executable, only the system calls a normal
+  service needs are allowed, and new files are private. `systemd-analyze security` goes from
+  5.3 MEDIUM to 2.9 OK; docs/architecture.md lists what stays off and why (#35)
+- A plain-HTTP request to the HTTPS port, such as an old `http://` bookmark, logs one line
+  instead of a traceback
+
 - Who may open the dashboard is now a setup choice: **only this PC** (`127.0.0.1`, also what
   Tailscale needs) or **phones and other PCs on this network**, which turns on HTTPS with a
   self-signed certificate. New options `--network` and `--local`. A new install that can't ask

@@ -34,6 +34,20 @@ LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 CapabilityBoundingSet=
 SystemCallArchitectures=native
+ProtectKernelLogs=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+# Off on purpose (systemd-analyze security lists them; docs/architecture.md has the score):
+#   ProtectClock, DeviceAllow, PrivateDevices: an allow-list of devices would cut off the cooler
+#     (hidraw, USB) and the NVIDIA GPU (ProtectClock implies DeviceAllow=char-rtc r)
+#   ProtectProc=invisible: hides other fan tools from the conflict check
+#   ProcSubset=pid: hides /proc/stat (CPU load) and /proc/driver/nvidia
+#   PrivateUsers, PrivateNetwork, IPAddressDeny: hardware access as root, and a network service
 
 [Install]
 WantedBy=multi-user.target

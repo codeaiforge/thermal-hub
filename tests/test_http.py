@@ -193,3 +193,40 @@ def test_throttle_tells_clients_behind_a_local_proxy_apart(server):
         assert get("wrong", "100.64.0.9") == 401
     assert get(cfg["token"], "100.64.0.9") == 429  # the guesser is locked out
     assert get(cfg["token"], "100.64.0.2") == 200  # the owner, through the same proxy, is not
+
+
+def test_plain_http_to_https_port_is_one_line(make_controller, cfg, tmp_path, caplog, capsys):
+    import logging
+    import shutil
+    import socket
+    import subprocess
+
+    from thermalhub.__main__ import Server
+    from thermalhub.server import make_handler, wrap_tls
+
+    if not shutil.which("openssl"):
+        pytest.skip("openssl not installed")
+    crt, key = tmp_path / "c.pem", tmp_path / "k.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+         "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(crt)],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    httpd = Server(("127.0.0.1", 0), make_handler(make_controller(), cfg))
+    wrap_tls(httpd, str(crt), str(key))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with caplog.at_level(logging.INFO, logger="thermalhub"), socket.create_connection(httpd.server_address) as s:
+            s.sendall(b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n")  # an old http:// bookmark
+            s.settimeout(3)
+            try:
+                s.recv(100)
+            except OSError:
+                pass
+        import time
+
+        time.sleep(0.3)
+    finally:
+        httpd.shutdown()
+    assert "Traceback" not in capsys.readouterr().err
+    assert any("http request" in r.getMessage().lower() for r in caplog.records)
