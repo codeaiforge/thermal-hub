@@ -79,6 +79,7 @@ SOFTWARE = ("curve", "target")  # modes ThermalHub drives every pass
 # slew: most % per second). Velocity form, clamped, so it can't wind up.
 FEELS = {"gentle": (4.0, 0.02, 1.0), "normal": (8.0, 0.05, 2.0), "firm": (14.0, 0.1, 4.0)}
 TARGET_PANIC = 8  # °C over target: 100 % at once
+APART_MAX = 5  # #40: most % a fan is raised above its curve to keep it apart from its mates
 
 
 def _hex_ok(c):
@@ -134,6 +135,7 @@ class Controller:
         self.emas = {}
         self.src_values = {}
         self.sw_last = {}
+        self.sw_base = {}  # #40: the curve's / PI's own duty behind sw_last, before any keep-apart raise
         self.curve_t = {}  # per-channel smoothed temperature (curve "response")
         self.curve_ref = {}  # per-channel temperature of the last duty change (curve "hysteresis")
         self.step_at = {}  # per-channel (duty, monotonic time) of the last pass, for step_up/step_down
@@ -425,7 +427,7 @@ class Controller:
         if self.alerts.pop(f"write:{ch.id}", None) or self.alerts.pop(f"reclaim:{ch.id}", None):
             self.rev += 1
         self.control[ch.id] = {"by": by, "since": round(time.time())}
-        for d in (self.sw_last, self.curve_t, self.curve_ref, self.curve_why, self.step_at, self.pi):
+        for d in (self.sw_last, self.sw_base, self.curve_t, self.curve_ref, self.curve_why, self.step_at, self.pi):
             d.pop(ch.id, None)
         if mode == "fixed":
             self._fixed(ch, cfg["duty"])
@@ -478,12 +480,72 @@ class Controller:
             duty = interpolate(cfg["points"], used)
             why.update(eased=round(eased, 1), used=round(used, 1), curve=round(duty))
         target = int(round(min(int(ch.hw_max), max(self.floor(ch), duty))))
-        duty = int(round(self._step(ch, cfg, target, force or v is None)))
-        last = self.sw_last.get(ch.id)
-        if force or last is None or abs(duty - last) >= 2 or (duty == 100 and last != 100):
+        stepped = int(round(self._step(ch, cfg, target, force or v is None)))
+        apart = self._write_sw(ch, stepped, force, v is not None)
+        self.curve_why[ch.id] = {**why, "target": target, "stepped": stepped, "apart": apart, "duty": self.sw_last[ch.id]}
+
+    def _write_sw(self, ch, base, force, spread=True):
+        """Write a curve's or PI's duty, raised by #40's keep-apart when spread. Changes under 2 % are
+        skipped, but a change in the raise is always written: it is what keeps the fans apart."""
+        apart = self._apart(ch, base) if spread else None
+        duty, top = apart["duty"] if apart else base, int(ch.hw_max)
+        last, raised = self.sw_last.get(ch.id), self.sw_last.get(ch.id, 0) - self.sw_base.get(ch.id, 0)
+        if (
+            force
+            or last is None
+            or abs(duty - last) >= 2
+            or (duty == top and last != top)
+            or (duty != last and duty - base != raised)
+        ):
             self._fixed(ch, duty)
-            self.sw_last[ch.id] = duty
-        self.curve_why[ch.id] = {**why, "target": target, "stepped": duty, "duty": self.sw_last[ch.id]}
+            self.sw_last[ch.id], self.sw_base[ch.id] = duty, base
+        return apart
+
+    def _driven(self, ch):
+        """Other fans whose duty ThermalHub sets (Fixed, Curve or Target), so it knows their speed."""
+        return [
+            c
+            for c in self.channels().values()
+            if c is not ch and c.kind != "pump" and (self.state["channels"].get(c.id) or {}).get("mode") in ("fixed", *SOFTWARE)
+        ]
+
+    def _apart(self, ch, duty):
+        """#40: fans a few rpm apart beat (a slow throb). With keep_apart_rpm set, a calibrated fan on a
+        curve or target is raised just enough (at most APART_MAX %) to turn that many rpm away from
+        every other calibrated fan ThermalHub drives, from each one's calibration table and its own
+        duty as last written. Fixed fans keep the duty you chose and are steered around; fans that
+        move are placed slowest first. Returns {"duty", "from", "gap"} when ch was raised, else None."""
+        gap = int(self.cfg.get("keep_apart_rpm") or 0)
+        cal = self.state["calibration"]
+        if not gap or ch.id not in cal or ch.kind == "pump":
+            return None
+
+        def rpm(c, d):
+            return interpolate(cal[c.id]["table"], d)
+
+        taken, moving = [], {ch: duty}
+        for c in self._driven(ch):
+            if c.id not in cal or c.id in self.calibrating or f"write:{c.id}" in self.alerts or f"reclaim:{c.id}" in self.alerts:
+                continue
+            cfg = self.state["channels"][c.id]
+            if cfg["mode"] == "fixed":
+                taken.append((rpm(c, cfg["duty"]), c))
+            elif c.id in self.sw_base:
+                moving[c] = self.sw_base[c.id]
+        for c in sorted(moving, key=lambda c: (rpm(c, moving[c]), c.id)):
+            d = b = moving[c]
+            top = min(int(c.hw_max), b + APART_MAX)
+
+            def clash(d, c=c):
+                return [o for r, o in taken if r > 0 and abs(rpm(c, d) - r) < gap] if rpm(c, d) > 0 else []
+
+            near = clash(d)
+            while d < top and clash(d):
+                d += 1
+            if c is ch:
+                return {"duty": d, "from": near[0].label, "gap": gap} if d != b else None
+            taken.append((rpm(c, d), c))
+        return None
 
     def _step(self, ch, cfg, target, now_please, now=None):
         """#39: move towards target at most step_up / step_down % per second (0 = no limit). Kept
@@ -523,7 +585,7 @@ class Controller:
             e = v - cfg["target"]
             kp, ki, slew = FEELS[cfg.get("feel", "normal")]
             if prev is None:  # taking over: from where the fan is, plus the push for today's error
-                u = self.sw_last.get(ch.id, 50) + kp * e
+                u = self.sw_base.get(ch.id, self.sw_last.get(ch.id, 50)) + kp * e
             else:
                 u0, e0, t0 = prev
                 dt = now - t0
@@ -531,12 +593,14 @@ class Controller:
                 u = u0 + max(-slew * dt, min(slew * dt, du))
         u = min(top, max(floor, u))
         self.pi[ch.id] = (u, e, now)
-        duty = int(round(u))
-        last = self.sw_last.get(ch.id)
-        if force or last is None or abs(duty - last) >= 2 or (duty == top and last != top):
-            self._fixed(ch, duty)
-            self.sw_last[ch.id] = duty
-        self.curve_why[ch.id] = {"source": cfg["source"], "temp": None if v is None else round(v, 1), "duty": self.sw_last[ch.id]}
+        apart = self._write_sw(ch, int(round(u)), force, e is not None)
+        self.curve_why[ch.id] = {
+            "source": cfg["source"],
+            "temp": None if v is None else round(v, 1),
+            "base": int(round(u)),
+            "apart": apart,
+            "duty": self.sw_last[ch.id],
+        }
 
     def _who(self, ch):
         return "the GPU driver" if ch.kind == "gpu" else "the BIOS" if ch.backend == "hwmon" else "the device"
@@ -559,6 +623,7 @@ class Controller:
             elif now - since >= WRITE_GIVEUP:
                 self._release_channel(ch)
                 self.sw_last.pop(ch.id, None)
+                self.sw_base.pop(ch.id, None)
                 self.write_fail[ch.id] = now
                 a = {
                     "id": aid,
@@ -615,7 +680,8 @@ class Controller:
             elif w["temp"] >= cfg["target"] + TARGET_PANIC:
                 text = f"{name} is {w['temp']:{f}} °C, {TARGET_PANIC} °C over its {goal}, so it runs at 100 %"
             else:
-                text = f"{name} is {w['temp']:{f}} °C, {goal} ({cfg.get('feel', 'normal')}) → {w['duty']} %"
+                text = f"{name} is {w['temp']:{f}} °C, {goal} ({cfg.get('feel', 'normal')}) → {w.get('base', w['duty'])} %"
+                text += self._apart_why(ch, w)
         else:
             w = self.curve_why.get(ch.id)
             if not w:
@@ -642,12 +708,22 @@ class Controller:
                         up = w["target"] > stepped
                         rate = cfg["step_up" if up else "step_down"]
                         text += f"; {'rising' if up else 'falling'} to it at {rate:g} % a second, now {stepped} %"
-                    if w["duty"] != stepped:
+                    a = w.get("apart")
+                    text += self._apart_why(ch, w)
+                    if w["duty"] != (a["duty"] if a else stepped):
                         text += f"; kept at {w['duty']} % (changes under 2 % are skipped)"
         if out.get("by"):
             text += f" · {out['by']}, {time.strftime('%H:%M', time.localtime(out['since']))}"
         out["text"] = text
         return out
+
+    def _apart_why(self, ch, w):
+        a = w.get("apart")
+        if a:
+            return f"; raised to {a['duty']} % to turn {a['gap']} rpm away from {a['from']}, so they don't beat"
+        if self.cfg.get("keep_apart_rpm") and ch.id not in self.state["calibration"] and self._driven(ch):
+            return "; not kept apart from the other fans until it is calibrated"
+        return ""
 
     def _default_for(self, ch):
         if ch.backend == "liquidctl" and "hardware" in ch.modes:

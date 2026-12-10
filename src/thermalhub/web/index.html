@@ -340,7 +340,7 @@ const demo = (() => {
     orgbActive: { "0:ASUS ROG STRIX Z490-E GAMING": "Static", "1:Kingston Fury DDR4": "Spectrum Cycle" },
     signal: { enabled: false, color: "#ff2d2d", flash: true, stall: true, lost: true, temp: { source: "cpu", above: 85 }, devices: [] },
   };
-  st.cfgBase = { pump_min_duty: 60, fan_min_duty: 20, case_fan_min_duty: 20, gpu_fan_min_duty: 25, release_duty: 70, alert_webhook: "", poll_interval: 2, cpu_sensor: "auto", hwmon: true, nvidia: true,
+  st.cfgBase = { pump_min_duty: 60, fan_min_duty: 20, case_fan_min_duty: 20, gpu_fan_min_duty: 25, release_duty: 70, keep_apart_rpm: 0, alert_webhook: "", poll_interval: 2, cpu_sensor: "auto", hwmon: true, nvidia: true,
     openrgb: { enabled: true, host: "127.0.0.1", port: 6742, exclude: ["NZXT"] },
     mqtt: { enabled: false, host: "", port: 1883, username: "", password: "", tls: false, discovery_prefix: "homeassistant" },
     fallback_curves: { pump: [[20, 60], [30, 70], [40, 85], [50, 100]], fan: [[20, 25], [30, 40], [35, 60], [40, 80], [45, 100]] } };
@@ -1402,6 +1402,8 @@ function renderSettings() {
       el("div", { class: "row" }, el("label", {}, "Alert webhook"), el("input", { type: "text", inputmode: "url", value: draft.alert_webhook || "", placeholder: "https://… (optional)",
         oninput: ev => { draft.alert_webhook = ev.target.value.trim(); updateSaveBar(); } })),
       el("p", { class: "hint" }, "A stopped pump or fan shows a banner here and is logged. With a URL, ThermalHub also POSTs the alert as JSON (title, message, id, state).")),
+    sec("Quiet", null,
+      slider("Keep fans apart by", "keep_apart_rpm", 0, 300, " rpm", v => v ? "Identical fans a few rpm apart throb. Calibrated fans on a curve or target are raised up to 5 % to turn at least this far from every other calibrated fan; Fixed fans keep their duty. 50 rpm is plenty." : "Off. Identical fans a few rpm apart throb; 50 rpm keeps them apart. Fans must be calibrated.")),
     sec("In-cooler fallback curves", "Stored in the cooler: used by default and whenever ThermalHub stops while a pump or AIO fan runs a ThermalHub curve. Follows coolant temperature.",
       el("div", { class: "fbgrid" },
         el("div", {}, el("div", { class: "row" }, el("label", {}, "Pump")), curveEditor({ points: draft.fallback_curves.pump, domain: [20, 60], floor: draft.pump_min_duty, color: "#3fb8e8", onChange: updateSaveBar })),

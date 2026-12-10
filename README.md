@@ -259,6 +259,7 @@ can never lock you out.
 | `pump_min_duty` | `60` | Pump floor (never below 20) |
 | `fan_min_duty` / `case_fan_min_duty` / `gpu_fan_min_duty` | `20` / `20` / `25` | Fan floors |
 | `release_duty` | `70` | Duty left on AIO fans without an in-cooler curve when ThermalHub stops |
+| `keep_apart_rpm` | `0` | Keep calibrated fans at least this many rpm apart, so fans at nearly the same speed don't throb. Curve and Target fans are raised up to 5 %; Fixed fans keep their duty and are steered around; 50 is plenty, 0 is off. **Settings → Quiet** |
 | `alert_webhook` | empty | URL that receives stall alerts as a JSON POST (`title`, `message`, `id`, `state`) |
 | `cpu_sensor` | `auto` | `coretemp`, `k10temp`, `zenpower` … |
 | `poll_interval` | `2.0` | Seconds |

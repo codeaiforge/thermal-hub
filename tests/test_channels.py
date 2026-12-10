@@ -556,3 +556,90 @@ def test_target_starts_with_a_push_for_the_error(make_controller, hwmon):
     ctl.source_value = lambda s: 37.0
     ctl.set_channel({"id": NCT2, "mode": "target", "source": LIQ, "target": 34})
     assert int(read(f"{hwmon['nct']}/pwm2")) >= round(70 * 2.55)  # 50 % + 8 x 3 °C
+
+
+def test_keep_matched_fans_apart(make_controller, hwmon):
+    """#40: two identical calibrated fans on the same curve are spread by keep_apart_rpm."""
+    ctl = make_controller(with_lc=False)
+    ctl.cfg["keep_apart_rpm"] = 50
+    table = [[100, 1500], [50, 750], [20, 300]]  # 15 rpm per %
+    ctl.state["calibration"] = {NCT1: {"table": table}, NCT2: {"table": table}}
+    curve = {"mode": "curve", "source": "cpu", "points": [[0, 50], [100, 50]]}
+    ctl.set_channel({"id": NCT1, **curve})
+    ctl.set_channel({"id": NCT2, **curve})
+    nct, chans = hwmon["nct"], ctl.channels()
+    for cid in (NCT1, NCT2):
+        ctl._run_curve(chans[cid], ctl.state["channels"][cid], force=True)
+    assert read(f"{nct}/pwm1") == str(round(50 * 2.55))  # the slowest keeps the curve
+    assert read(f"{nct}/pwm2") == str(round(54 * 2.55))  # 750 + 50 rpm needs 53.3 %: 54 %
+    w = ctl.why(chans[NCT2], ctl.state["channels"][NCT2])["text"]
+    assert "raised to 54 % to turn 50 rpm away from" in w, w
+
+    ctl.cfg["keep_apart_rpm"] = 300  # 20 % away: more than the 5 % allowed
+    assert ctl._apart(chans[NCT2], 50)["duty"] == 55
+    del ctl.state["calibration"][NCT2]  # uncalibrated: left alone, with a note
+    assert ctl._apart(chans[NCT2], 50) is None
+    ctl._run_curve(chans[NCT2], ctl.state["channels"][NCT2])
+    assert "until it is calibrated" in ctl.why(chans[NCT2], ctl.state["channels"][NCT2])["text"]
+    ctl.cfg["keep_apart_rpm"] = 0
+    ctl.state["calibration"][NCT2] = {"table": table}
+    assert ctl._apart(chans[NCT2], 50) is None  # off
+
+
+def test_keep_apart_uses_each_fans_own_duty_and_writes_small_raises(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    table = [[100, 1500], [50, 750], [20, 300]]  # 15 rpm per %
+    ctl.state["calibration"] = {NCT1: {"table": table}, NCT2: {"table": table}}
+    curve = {"mode": "curve", "source": "cpu", "points": [[0, 50], [100, 50]]}
+    ctl.set_channel({"id": NCT1, **curve})
+    ctl.set_channel({"id": NCT2, **curve})
+    chans = ctl.channels()
+    ctl.cfg["keep_apart_rpm"] = 50
+    ctl.sw_base[NCT1], ctl.sw_base[NCT2] = 52, 50  # NCT1 is still ramping at 52 %: it is the faster one, so it moves
+    assert ctl._apart(chans[NCT1], 52)["duty"] == 54  # 780 -> 800 rpm needs 53.3 %
+    assert ctl._apart(chans[NCT2], 50) is None  # the slower keeps its curve
+
+    ctl.sw_base[NCT1] = 50  # both settled
+    ctl.cfg["keep_apart_rpm"] = 10  # a 1 % raise (760 rpm needs 50.7 %) is still written
+    for cid in (NCT1, NCT2):
+        ctl._run_curve(chans[cid], ctl.state["channels"][cid])
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(51 * 2.55))
+    ctl.cfg["keep_apart_rpm"] = 0  # and taken away again
+    ctl._run_curve(chans[NCT2], ctl.state["channels"][NCT2])
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(50 * 2.55))
+
+
+def test_keep_apart_in_target_mode(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    table = [[100, 1500], [50, 750], [20, 300]]
+    ctl.state["calibration"] = {NCT1: {"table": table}, NCT2: {"table": table}}
+    ctl.cfg["keep_apart_rpm"] = 50
+    chans = ctl.channels()
+    ctl.source_value = lambda s: 34.0  # on target: the PI holds where it starts
+    for cid in (NCT1, NCT2):
+        ctl.state["channels"][cid] = cfg = ctl.validate(chans[cid], {"mode": "target", "source": LIQ, "target": 34}, strict=False)
+        ctl.sw_last[cid] = 50
+        ctl._run_target(chans[cid], cfg, force=True, now=0)
+    assert read(f"{hwmon['nct']}/pwm1") == str(round(50 * 2.55))
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(54 * 2.55))
+    assert ctl.pi[NCT2][0] == 50  # the PI keeps its own duty; the raise sits on top
+    w = ctl.why(chans[NCT2], ctl.state["channels"][NCT2])["text"]
+    assert "→ 50 %; raised to 54 % to turn 50 rpm away from" in w, w
+
+
+def test_keep_apart_across_different_settings(make_controller, hwmon):
+    """Fans needn't share a setting: different curves that land on the same speed are spread, and a
+    Fixed fan keeps the duty you chose while a curve fan steers around it."""
+    ctl = make_controller(with_lc=False)
+    table = [[100, 1500], [50, 750], [20, 300]]
+    ctl.state["calibration"] = {NCT1: {"table": table}, NCT2: {"table": table}}
+    ctl.cfg["keep_apart_rpm"] = 50
+    chans = ctl.channels()
+    ctl.set_channel({"id": NCT1, "mode": "curve", "source": "cpu", "points": [[0, 50], [100, 50]]})
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[0, 50], [60, 50], [100, 90]]})  # 50 % at 52 °C
+    assert ctl._apart(chans[NCT2], 50)["duty"] == 54
+
+    ctl.set_channel({"id": NCT1, "mode": "fixed", "duty": 51})  # 765 rpm, a little above the curve fan's 750
+    a = ctl._apart(chans[NCT2], 50)
+    assert a["duty"] == 55 and a["from"] == chans[NCT1].label  # over it: 825 rpm, 60 rpm clear
+    assert read(f"{hwmon['nct']}/pwm1") == str(round(51 * 2.55))  # the Fixed fan is never moved

@@ -20,6 +20,7 @@ EDITABLE = (
     "case_fan_min_duty",
     "gpu_fan_min_duty",
     "release_duty",
+    "keep_apart_rpm",
     "alert_webhook",
     "poll_interval",
     "cpu_sensor",
@@ -101,6 +102,8 @@ def validate(patch, cfg, cpu_chips):
             clean[k] = _int(v, "Pump minimum", 20, 100)
         elif k in ("fan_min_duty", "case_fan_min_duty", "gpu_fan_min_duty"):
             clean[k] = _int(v, "Fan minimum", 0, 100)
+        elif k == "keep_apart_rpm":
+            clean[k] = _int(v, "Keep fans apart", 0, 300)
         elif k == "release_duty":
             clean[k] = _int(v, "Stop duty", 30, 100)
         elif k == "alert_webhook":

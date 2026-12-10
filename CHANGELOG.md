@@ -8,6 +8,11 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- **Keep matched fans apart** (Settings → Quiet): identical fans a few rpm apart throb. With
+  `keep_apart_rpm` set, a calibrated fan on a curve or target is raised just enough (at most 5 %,
+  written even when under the usual 2 % step) to turn that many rpm away from every other
+  calibrated fan ThermalHub drives, whatever their settings, from each fan's calibration table
+  and its own current duty. Fixed fans keep the duty you chose and are steered around. "Why this speed" says so (#40)
 - **Game mode**: apply a preset while a game runs, and put the settings from before back when
   the last game ends (kept in the state file, so a restart mid-game still does). Steam games
   are found by themselves from Steam's `reaper` wrapper; other games through a GameMode
