@@ -1781,6 +1781,42 @@
         ]
       }
     },
+    "/api/v1/diag": {
+      "get": {
+        "description": "A diagnostics archive for a bug report (`application/gzip`, `thermalhub-diag-<date>.tar.gz`), full token only (403 with the read-only one): the versions, the doctor's findings, config, settings and state files, the live state and Setup items, the hwmon tree and the service's own log (`/var/lib/thermalhub/thermalhub.log`, earlier runs included, up to about 1 MB). Tokens, links, passwords, webhook URLs, the hostname, IP and MAC addresses, serial numbers and the PC's user names are replaced first, and the names you gave presets and virtual sensors become `<name N>`, the same everywhere; `REDACTED.txt` in it counts what was replaced, by kind",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metrics": {
       "get": {
         "description": "Prometheus text: `thermalhub_temperature_celsius`, `thermalhub_fan_rpm`, `thermalhub_fan_duty_percent`, `thermalhub_alerts_active`",

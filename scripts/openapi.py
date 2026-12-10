@@ -365,7 +365,7 @@ RESPONSES = {
 }
 ENVELOPE = Obj({"ok": B, "result": ANY}, ["ok"])
 ERROR = {"description": "Error", "content": {"application/json": {"schema": Obj({"error": S()}, ["error"])}}}
-OTHER = {".csv": "text/csv", "/preview": "image/png", "/metrics": "text/plain"}
+OTHER = {".csv": "text/csv", "/preview": "image/png", "/metrics": "text/plain", "/diag": "application/gzip"}
 
 
 # ------------------------------------------------------------------ build and check
@@ -386,7 +386,7 @@ def build(md, version):
         ctype = next((t for end, t in OTHER.items() if path.endswith(end)), None)
         ok = {"description": "OK"}
         if ctype:
-            ok["content"] = {ctype: {"schema": S(format="binary") if ctype == "image/png" else S()}}
+            ok["content"] = {ctype: {"schema": S(format="binary") if ctype in ("image/png", "application/gzip") else S()}}
         elif (method, path) in RESPONSES or method != "get":
             ok["content"] = {"application/json": {"schema": RESPONSES.get((method, path), ENVELOPE)}}
         op = {"description": text.replace("\\|", "|"), "responses": {"200": ok, "default": ERROR}}

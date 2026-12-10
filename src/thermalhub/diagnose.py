@@ -120,9 +120,10 @@ def diagnose(find_liquidctl_devices, cfg, probe=False):
             print(f"   {dev['name']} ({dev['type']}): {len(dev['modes'])} modes")
 
 
-def report(find_liquidctl_devices, cfg):
+def report(find_liquidctl_devices, cfg, with_diagnose=True):
     """Paste-ready Markdown for a Hardware support issue: system and versions, then --diagnose.
-    Holds no token, hostname or IP address."""
+    Holds no token, hostname or IP address. with_diagnose=False: the versions only (the running
+    service can't run --diagnose: it would talk to devices it already drives)."""
     import contextlib
     import io
     import platform
@@ -155,8 +156,9 @@ def report(find_liquidctl_devices, cfg):
     except Exception:
         pass
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-        diagnose(find_liquidctl_devices, cfg)
+    if with_diagnose:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            diagnose(find_liquidctl_devices, cfg)
     print(f"""**ThermalHub {__version__}** on {distro}, kernel {platform.release()}
 
 | | |

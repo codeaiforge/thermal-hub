@@ -66,4 +66,9 @@ NVML only allows fan control to root: `sudo thermalhub-setup --nvidia-control`.
 
 ### Reporting a bug
 Open a [bug report](https://github.com/codeaiforge/thermal-hub/issues/new?template=bug_report.yml)
-with the `--diagnose` output and the relevant `journalctl` lines (remove the token if it appears).
+with the archive from `sudo thermalhub --diag` (or **Settings → Setup → Diagnostics archive**). It
+holds the versions, the doctor's findings, the config, settings and state, the hwmon tree and the
+service log, with tokens, links, passwords, webhook URLs, the hostname, IP and MAC addresses, serial
+numbers and user names replaced first, and the names you gave presets and virtual sensors turned
+into `<name 1>`, `<name 2>`…; `REDACTED.txt` inside says what was replaced. Look through it before
+you post it.

@@ -64,6 +64,7 @@ nzxt-bridge's layout, still converted). When it changes, the file from before is
 | GET | `/api/settings` | Editable settings, defaults, metadata and the setup checklist |
 | GET | `/api/history?minutes=60&cols=temp:cpu,rpm:` | Samples kept by the service (one per 10 s, 24 h): `{"columns": ["t", …], "rows": [[unix time, …], …]}`. `minutes` is 1–1440; `cols` keeps columns that equal or start with the given names |
 | GET | `/api/history.csv?minutes=1440` | The same as CSV |
+| GET | `/api/diag` | A diagnostics archive for a bug report (`application/gzip`, `thermalhub-diag-<date>.tar.gz`), full token only (403 with the read-only one): the versions, the doctor's findings, config, settings and state files, the live state and Setup items, the hwmon tree and the service's own log (`/var/lib/thermalhub/thermalhub.log`, earlier runs included, up to about 1 MB). Tokens, links, passwords, webhook URLs, the hostname, IP and MAC addresses, serial numbers and the PC's user names are replaced first, and the names you gave presets and virtual sensors become `<name N>`, the same everywhere; `REDACTED.txt` in it counts what was replaced, by kind |
 | GET | `/metrics` | Prometheus text: `thermalhub_temperature_celsius`, `thermalhub_fan_rpm`, `thermalhub_fan_duty_percent`, `thermalhub_alerts_active` |
 
 ## Home Assistant (MQTT)

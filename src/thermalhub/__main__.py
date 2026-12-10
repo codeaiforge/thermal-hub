@@ -186,6 +186,13 @@ def main():
         action="store_true",
         help="with --diagnose, as root: read the fan chip's ID from its I/O ports, as sensors-detect does",
     )
+    ap.add_argument(
+        "--diag",
+        nargs="?",
+        const="",
+        metavar="FILE",
+        help="write a redacted diagnostics archive for a bug report and exit (run with sudo)",
+    )
     ap.add_argument("--kernel-log", action="store_true", help=argparse.SUPPRESS)  # the unit's root ExecStartPre (#45)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -204,6 +211,11 @@ def main():
         return
     if args.kernel_log:
         return save_kernel_lines(cfg)
+    if args.diag is not None:
+        logging.getLogger().setLevel(logging.WARNING)
+        from thermalhub.diag import write
+
+        return write(cfg, find_devices, args.diag or None)
 
     if args.diagnose or args.report:
         logging.getLogger().setLevel(logging.WARNING)
@@ -225,8 +237,10 @@ def main():
         ctl.release(clean=ctl.state.get("clean_stop", False))
         return
 
+    from thermalhub.diag import log_to
     from thermalhub.server import make_handler
 
+    log_to(os.path.dirname(cfg["state_file"]))  # its own log, for the dashboard's diagnostics archive (#46)
     ctl = Controller(cfg, find_devices)
     ctl.start_static()
     ctl.start_mqtt()

@@ -20,7 +20,7 @@ body:
     id: diagnose
     attributes:
       label: Hardware report
-      description: "Paste the output of `sudo -u thermalhub thermalhub --report`. It contains no token, hostname or IP address."
+      description: "Paste the output of `sudo -u thermalhub thermalhub --report`. It contains no token, hostname or IP address. For a problem, also drag in the archive from `sudo thermalhub --diag`."
     validations:
       required: true
   - type: textarea

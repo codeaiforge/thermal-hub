@@ -357,3 +357,112 @@ def test_request_schemas_list_only_fields_the_code_reads():
 
     for path, schema in o.REQUESTS.items():
         assert set(fields(schema)) <= named, (path, set(fields(schema)) - named)
+
+
+def test_redactor_takes_out_what_identifies_the_pc(monkeypatch):
+    """#46: secrets anywhere in the text; look-alikes (versions, times, loopback) stay."""
+    import socket
+
+    from thermalhub.diag import Redactor
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "dev-workstation")
+    monkeypatch.setattr(socket, "getfqdn", lambda: "dev-workstation.lan")
+    import pwd
+
+    person = pwd.struct_passwd(("carol", "x", 1000, 1000, "", "/home/carol", "/bin/bash"))
+    monkeypatch.setattr(pwd, "getpwall", lambda: [person])
+    cfg = {
+        "token": "tok-0123456789abcdef",
+        "read_token": "ro-9876543210fedcba",
+        "alert_webhook": "https://hooks.example.com/T00/abc",
+        "mqtt": {"password": "hunter22", "username": "bob", "host": "broker.lan"},
+    }
+    r = Redactor(cfg)
+    text = r.text(
+        "open http://192.168.1.20:8420/#token=tok-0123456789abcdef and Bearer ro-9876543210fedcba\n"
+        "posted to https://hooks.example.com/T00/abc; mqtt bob@broker.lan with hunter22, mqtt://bob:pw@10.0.0.5\n"
+        "node thermalhub_dev-workstation on dev-workstation.lan, fe80::1c2b:3a4d:5e6f:7a8b%eth0 and 2001:db8::7\n"
+        "nic 00:1a:2b:3c:4d:5e, Serial number: ABC12345XYZ, /home/alice/.config\n"
+        "user: carol  groups: ['sudo'], disk /media/carol/80208afc-c3cd/Projects\n"
+        "short user names stay out of words: mqtt user pi in pipeline, pid\n"
+        "kept: kernel 6.8.0-155, 2026-12-10T12:34:56+0200, Dec 10 12:34:56, 127.0.0.1, 0.0.0.0, ::1, pch_cometlake\n"
+    )
+    for secret in ("tok-0123", "ro-9876", "hooks.example", "hunter22", "broker.lan", "192.168", "10.0.0.5",
+                   "dev-workstation", "fe80", "2001:db8", "00:1a:2b", "ABC12345", "alice", "bob", ":pw@", "carol"):  # fmt: skip
+        assert secret not in text, (secret, text)
+    for kept in ("6.8.0-155", "2026-12-10T12:34:56+0200", "Dec 10 12:34:56", "127.0.0.1", "0.0.0.0", "::1", "pch_cometlake"):
+        assert kept in text, (kept, text)
+    j = r.obj({"read_token": "anything-else", "nested": {"password": "pw2"}, "mqtt": {"password": "********"}})
+    assert "anything-else" not in j and "pw2" not in j and "********" in j  # the mask says nothing
+    short = Redactor({"mqtt": {"username": "pi", "password": "pw"}}).text("pipeline pid, login pi with pw, mqtt://pi:pw@h/")
+    assert short == "pipeline pid, login pi with <password>, mqtt://<login>@h/"  # "pi" says nothing; pw always goes
+    summary = r.summary()
+    assert "token" in summary and "hostname" in summary and "IP address" in summary and "tok-" not in summary
+
+
+def test_diag_archive_from_the_dashboard(server, monkeypatch):
+    """GET /api/v1/diag: a gzip with the expected files, nothing secret in any of them, full token only."""
+    import io
+    import socket
+    import tarfile
+
+    url, cfg, ctl = server
+    host = socket.gethostname()
+    cfg["read_token"] = "read-only-token-0123456789"
+    cfg["alert_webhook"] = "https://hooks.example.com/secret-path"
+    import logging
+    import os
+
+    from thermalhub.diag import log_to
+
+    os.makedirs(os.path.dirname(cfg["state_file"]), exist_ok=True)
+    handler = log_to(os.path.dirname(cfg["state_file"]))  # as main() does for the service
+    logging.getLogger("thermalhub").warning("a client at 192.168.7.7 used %s", cfg["token"])
+    ctl.save_preset({"name": "Carol's quiet night"})
+    ctl.set_virtual({"sensors": [{"name": "Rad delta", "kind": "offset", "a": "cpu", "n": 1}]})
+    logging.getLogger("thermalhub").warning("applied preset “Carol's quiet night”")
+    assert call(url, "/api/v1/diag", token=cfg["read_token"])[0] == 403
+    req = urllib.request.Request(url + "/api/v1/diag", headers={"Authorization": "Bearer " + cfg["token"]})
+    with urllib.request.urlopen(req) as r:
+        assert r.headers["Content-Type"] == "application/gzip"
+        assert "thermalhub-diag-" in r.headers["Content-Disposition"]
+        data = r.read()
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        files = {m.name.split("/", 1)[1]: tar.extractfile(m).read().decode() for m in tar.getmembers()}
+    assert {"report.md", "doctor.json", "config.json", "state.json", "state-live.json", "setup.json", "hwmon.txt",
+            "log.txt", "system.txt", "REDACTED.txt", "README.txt"} <= set(files)  # fmt: skip
+    everything = "".join(files.values())
+    for secret in (cfg["token"], cfg["read_token"], "hooks.example.com", "192.168.7.7") + ((host,) if len(host) >= 3 else ()):
+        assert secret not in everything, secret
+    assert "<token>" in files["log.txt"] and "token" in files["REDACTED.txt"]
+    assert json.loads(files["state-live.json"])["channels"]  # the live state is there, readable
+    assert "Carol" not in everything and "Rad delta" not in everything  # names typed in the dashboard
+    state = json.loads(files["state.json"])
+    assert sorted(state["presets"]) == ["<name 1>"] and state["virtual"][0]["name"] == "<name 2>"
+    assert "applied preset “<name 1>”" in files["log.txt"]  # the same stand-in everywhere
+    logging.getLogger().removeHandler(handler)
+    handler.close()
+
+
+def test_diag_from_sudo_hands_the_file_back_and_reads_the_journal(tmp_path, monkeypatch, cfg):
+    """The root-only parts of `sudo thermalhub --diag`, without root: the archive goes to the user who
+    ran sudo, and the journal is read for the service's unit."""
+    import os
+
+    from thermalhub import diag
+
+    ran, owned = [], []
+    monkeypatch.setattr(diag, "_run", lambda cmd: ran.append(cmd) or "journal line from 10.1.2.3\n")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda p, u, g: owned.append((p, u, g)))
+    monkeypatch.setenv("SUDO_UID", "1000")
+    monkeypatch.setenv("SUDO_GID", "1001")
+    out = tmp_path / "a.tar.gz"
+    diag.write(cfg, lambda: [], str(out))
+    assert owned == [(str(out), 1000, 1001)]
+    assert ran == [["journalctl", "-u", "thermalhub", "-b", "--no-pager", "-n", "2000", "-o", "short-iso"]]
+    import tarfile
+
+    with tarfile.open(out) as tar:
+        log = tar.extractfile("thermalhub-diag/log.txt").read().decode()
+    assert log == "journal line from <ip>\n"

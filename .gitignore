@@ -9,3 +9,6 @@ build/
 dist/
 wheelhouse/
 .DS_Store
+
+# diagnostics archives (thermalhub --diag)
+thermalhub-diag-*.tar.gz

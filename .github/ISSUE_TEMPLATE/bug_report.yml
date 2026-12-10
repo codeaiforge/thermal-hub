@@ -4,7 +4,11 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Thanks for reporting! Please remove your API token from anything you paste.
+      value: |
+        Thanks for reporting! The quickest way to give us everything: run `sudo thermalhub --diag`
+        (or **Settings → Setup → Diagnostics archive** in the dashboard), look through the archive,
+        and drag it into the box below. Tokens, links, passwords, the hostname, IP and MAC addresses,
+        serial numbers and user names are taken out first. Remove your token from anything else you paste.
   - type: textarea
     id: what
     attributes:
@@ -27,11 +31,10 @@ body:
     validations:
       required: true
   - type: textarea
-    id: diagnose
+    id: archive
     attributes:
-      label: Diagnose output
-      description: "`sudo -u thermalhub thermalhub --diagnose`"
-      render: text
+      label: Diagnostics archive
+      description: "Drag the `thermalhub-diag-….tar.gz` from `sudo thermalhub --diag` here. Without it, paste `sudo -u thermalhub thermalhub --diagnose` instead."
     validations:
       required: true
   - type: textarea

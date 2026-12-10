@@ -186,6 +186,14 @@ def make_handler(ctl, cfg):
                     if png is None:
                         return self._send(404, {"error": "no picture on this screen"})
                     return self._send(200, body=png, ctype="image/png")
+                if method == "GET" and path == "/api/diag":
+                    if access != "full":
+                        return self._send(403, {"error": "the diagnostics archive needs the full token: it holds the config"})
+                    from .diag import build, filename
+
+                    data = build(cfg, ctl=ctl)
+                    disp = f'attachment; filename="{filename()}"'
+                    return self._send(200, body=data, ctype="application/gzip", headers=[("Content-Disposition", disp)])
                 if method == "GET" and path == "/metrics":
                     return self._send(200, body=ctl.metrics().encode(), ctype="text/plain; version=0.0.4; charset=utf-8")
                 if method == "POST":

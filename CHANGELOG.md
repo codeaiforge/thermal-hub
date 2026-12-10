@@ -35,6 +35,16 @@ All notable changes to ThermalHub are documented here. The format follows
   loaded, and names the chip and the driver it needs. The service can't read the kernel log, so
   a new root `ExecStartPre` saves just the lines the rules use for **Settings → Setup** (#45)
 
+- **Diagnostics archive** for bug reports: `sudo thermalhub --diag`, or **Settings → Setup →
+  Diagnostics archive** (`GET /api/v1/diag`, full token only). One `.tar.gz` with the hardware
+  report, the doctor's findings, config, settings and state, the hwmon tree and the log (the
+  journal from the command line; from the dashboard, the service's own log, which it now keeps
+  in `/var/lib/thermalhub/thermalhub.log`, up to about 1 MB, across restarts). Tokens, links,
+  passwords, webhook URLs, the hostname, IP and MAC addresses, serial numbers and the PC's user
+  names are replaced before anything is written, names you gave presets and virtual sensors
+  become `<name N>` (the same everywhere), and `REDACTED.txt` counts what was. The bug report
+  form asks for it (#46)
+
 ### Deprecated
 
 - `POST /api/speed`, nzxt-bridge's call: it answers with a `Deprecation` header, isn't served
