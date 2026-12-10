@@ -311,7 +311,7 @@ if [ ! -f "$CONF" ]; then
   fi
   BIND=127.0.0.1; [ "$NETWORK" = 1 ] && BIND=0.0.0.0  # unasked (package, --yes): this PC only
   TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-  printf '{\n  "bind": "%s",\n  "port": 8420,\n  "token": "%s"\n}\n' "$BIND" "$TOKEN" > "$CONF"
+  printf '{\n  "config_version": 1,\n  "bind": "%s",\n  "port": 8420,\n  "token": "%s"\n}\n' "$BIND" "$TOKEN" > "$CONF"
   ok "created $CONF"
 else
   ok "kept $CONF"

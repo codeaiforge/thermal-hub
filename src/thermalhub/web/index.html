@@ -509,7 +509,7 @@ async function api(path, method = "GET", body) {
   const opts = { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token } };
   if (body !== undefined) opts.body = JSON.stringify(body);
   if (DEMO) return demo.call(path, opts);
-  const r = await fetch(path, opts);
+  const r = await fetch(path.replace(/^\/api\//, "/api/v1/"), opts);
   let j = {};
   try { j = await r.json(); } catch {}
   if (r.status === 401) { showToken(); throw new Error("Token rejected"); }
@@ -689,7 +689,7 @@ $("#histCsv").onclick = async () => {
     let text;
     if (DEMO) { const h = demo.demoHistory(1440); text = [h.columns, ...h.rows].map(r => r.join(",")).join("\n") + "\n"; }
     else {
-      const r = await fetch("/api/history.csv?minutes=1440", { headers: { Authorization: "Bearer " + token } });
+      const r = await fetch("/api/v1/history.csv?minutes=1440", { headers: { Authorization: "Bearer " + token } });
       if (!r.ok) throw new Error(r.status === 401 ? "Token rejected" : r.statusText);
       text = await r.text();
     }
@@ -1319,7 +1319,7 @@ async function refreshPreviews() {
     if (img.dataset.frame === String(f)) continue;
     img.dataset.frame = String(f);
     try {
-      const r = await fetch("/api/lcd/preview?device=" + encodeURIComponent(img.dataset.lcd), { headers: { Authorization: "Bearer " + token } });
+      const r = await fetch("/api/v1/lcd/preview?device=" + encodeURIComponent(img.dataset.lcd), { headers: { Authorization: "Bearer " + token } });
       if (!r.ok) continue;
       const old = img.src; img.src = URL.createObjectURL(await r.blob()); if (old) URL.revokeObjectURL(old);
       img.hidden = false; ph.hidden = true;
@@ -1555,12 +1555,19 @@ const pcSeen = {};  // origin -> {s} or {err}
 async function pollPc(p) {
   if (pcSeen[p.url]?.refused) return; // not retried until it's added again: wrong tokens get throttled
   try {
-    const r = await fetch(p.url + "/api/state", { headers: { Authorization: "Bearer " + p.token }, cache: "no-store", signal: AbortSignal.timeout(4000) });
-    if (r.status === 401 || r.status === 429) { pcSeen[p.url] = { refused: true, err: "Its token was refused: copy the link again from its Settings" }; return; }
+    // Before 0.9 a PC has no /api/v1, and its browser access is allowed only on the bare paths, so ask
+    // first (/api/health needs no token and every version allows it cross-origin).
+    if (pcSeen[p.url]?.api === undefined) {
+      const h = await fetch(p.url + "/api/health", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+      pcSeen[p.url] = { ...pcSeen[p.url], api: (await h.json()).api || 0 };
+    }
+    const api = pcSeen[p.url].api;
+    const r = await fetch(p.url + (api >= 1 ? "/api/v1/state" : "/api/state"), { headers: { Authorization: "Bearer " + p.token }, cache: "no-store", signal: AbortSignal.timeout(4000) });
+    if (r.status === 401 || r.status === 429) { pcSeen[p.url] = { api, refused: true, err: "Its token was refused: copy the link again from its Settings" }; return; }
     if (!r.ok) throw new Error("error " + r.status);
-    pcSeen[p.url] = { s: await r.json() };
+    pcSeen[p.url] = { api, s: await r.json() };
   } catch (e) {
-    pcSeen[p.url] = { err: e instanceof TypeError || e.name === "TimeoutError" ? "Not reachable (off, another network, or a ThermalHub older than 0.6)" : e.message };
+    pcSeen[p.url] = { api: pcSeen[p.url]?.api, err: e instanceof TypeError || e.name === "TimeoutError" ? "Not reachable (off, another network, or a ThermalHub older than 0.6)" : e.message };
   }
 }
 function pcRow(p) {

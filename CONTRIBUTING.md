@@ -39,6 +39,10 @@ sudo PYTHONPATH=src .venv/bin/python -m thermalhub --config /etc/thermalhub/conf
 * Python: `ruff check` and `ruff format` (configured in `pyproject.toml`). Shell: `shellcheck`.
 * The dashboard is a single dependency-free HTML file; keep it that way.
 * Keep the demo mode in `index.html` in step with new API fields.
+* A new endpoint or field goes in `docs/api.md` (its table row) and in the schemas in
+  `scripts/openapi.py`; then `make openapi`. The tests fail on a route without a row, a field the
+  service returns that no schema lists, or a stale `docs/openapi.json`. Once 1.0 is out, read
+  [Versions and stability](docs/api.md#versions-and-stability) before renaming or removing anything.
 * Update `CHANGELOG.md` under *Unreleased*.
 
 ## Pull requests

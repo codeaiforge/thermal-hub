@@ -555,6 +555,30 @@ def test_broken_config_exits_78_not_a_restart_loop(tmp_path):
         r = check(bad)
         assert r.returncode == 78, (bad, r.stderr)
         assert "config.json" in r.stderr
+    ok = check('{"config_version": 1, "token": "0123456789abcdef", "state_file": "%s"}' % (tmp_path / "state.json"))
+    assert ok.returncode == 0, ok.stderr
+    for bad in ('{"config_version": 2, "token": "0123456789abcdef"}', '{"config_version": "1", "token": "0123456789abcdef"}'):
+        r = check(bad)
+        assert r.returncode == 78, (bad, r.stderr)
+    assert "newer ThermalHub" in check('{"config_version": 2, "token": "0123456789abcdef"}').stderr
+
+
+def test_state_file_version_keeps_the_old_file(make_controller, cfg):
+    """#47: a state file from before versions is read, marked, and kept beside the new one once."""
+    import json
+    import os
+
+    path = cfg["state_file"]
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w") as f:
+        json.dump({"speed": {"k": {"fan": {"mode": "fixed", "duty": 40}}}}, f)
+    ctl = make_controller(with_lc=False)
+    assert ctl.state["version"] == 2 and "lc:k:fan" in ctl.state["channels"]
+    assert json.load(open(path + ".v1")) == {"speed": {"k": {"fan": {"mode": "fixed", "duty": 40}}}}
+    ctl.save()
+    os.remove(path + ".v1")
+    make_controller(with_lc=False)
+    assert not os.path.exists(path + ".v1")  # same version: nothing copied
 
 
 def test_sd_notify_pings_systemd(tmp_path, monkeypatch):
@@ -713,3 +737,32 @@ def test_steam_games_reads_the_reaper_wrapper(tmp_path, monkeypatch):
     real = glob.glob
     monkeypatch.setattr(glob, "glob", lambda p: real(str(tmp_path / "*" / "cmdline")) if p.startswith("/proc") else real(p))
     assert c.steam_games() == {"1245620"}
+
+
+def test_state_file_from_a_newer_thermalhub_is_kept_and_read(make_controller, cfg):
+    import json
+    import os
+
+    path = cfg["state_file"]
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w") as f:
+        json.dump({"version": 9, "channels": {"lc:k:fan": {"mode": "fixed", "duty": 40}}, "future": 1}, f)
+    ctl = make_controller(with_lc=False)
+    assert ctl.state["version"] == 2 and ctl.state["channels"]["lc:k:fan"]["duty"] == 40
+    assert json.load(open(path + ".v9"))["version"] == 9  # a downgrade can go back to it
+
+
+def test_config_steps_run_from_the_file_version(tmp_path, monkeypatch):
+    import json
+
+    import thermalhub.__main__ as m
+
+    monkeypatch.setattr(m, "CONFIG_VERSION", 2)
+    monkeypatch.setitem(m.CONFIG_STEPS, 1, lambda c: {**{k: v for k, v in c.items() if k != "speed"}, "port": c["speed"]})
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({"token": "0123456789abcdef", "speed": 8500, "state_file": str(tmp_path / "s.json")}))
+    assert m.load_config(str(p))["port"] == 8500  # version 1 file: step 1 ran
+    p.write_text(
+        json.dumps({"config_version": 2, "token": "0123456789abcdef", "port": 8600, "state_file": str(tmp_path / "s.json")})
+    )
+    assert m.load_config(str(p))["port"] == 8600  # already 2: no step

@@ -1,0 +1,3529 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ThermalHub API",
+    "version": "1",
+    "description": "docs/api.md has the rules behind each field."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8420"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "description": "`{\"ok\": true, \"api\": 1}` (no token): `api` is the newest API version this ThermalHub serves; before 0.9 it was missing",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "api": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/state": {
+      "get": {
+        "description": "Everything the dashboard shows (below)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "access": {
+                      "enum": [
+                        "full",
+                        "read"
+                      ]
+                    },
+                    "rev": {
+                      "type": "integer"
+                    },
+                    "time": {
+                      "type": "number"
+                    },
+                    "dust_left": {
+                      "type": "integer"
+                    },
+                    "game": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "preset": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "running": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "active": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "cpu": {
+                      "type": "object",
+                      "properties": {
+                        "temp": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "sensor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "channels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "backend": {
+                            "enum": [
+                              "hwmon",
+                              "liquidctl",
+                              "nvidia"
+                            ]
+                          },
+                          "group_id": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "pump",
+                              "fan",
+                              "case",
+                              "gpu"
+                            ]
+                          },
+                          "rpm": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "duty": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "modes": {
+                            "type": "array",
+                            "items": {
+                              "enum": [
+                                "auto",
+                                "fixed",
+                                "curve",
+                                "target",
+                                "hardware"
+                              ]
+                            }
+                          },
+                          "writable": {
+                            "type": "boolean"
+                          },
+                          "note": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "hw_max": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "floor": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "calibration": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "table": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "minItems": 2,
+                                  "maxItems": 2
+                                }
+                              },
+                              "stops_at": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "starts_at": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "at": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "bands": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "rpm": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "minItems": 2,
+                                  "maxItems": 2
+                                },
+                                "duty": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "minItems": 2,
+                                  "maxItems": 2
+                                }
+                              }
+                            }
+                          },
+                          "calibrating": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "listening": {
+                            "type": "boolean"
+                          },
+                          "setting": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "mode": {
+                                "enum": [
+                                  "auto",
+                                  "fixed",
+                                  "curve",
+                                  "target",
+                                  "hardware"
+                                ]
+                              },
+                              "duty": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              "points": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number"
+                                  },
+                                  "minItems": 2,
+                                  "maxItems": 2
+                                },
+                                "minItems": 2,
+                                "maxItems": 10
+                              },
+                              "source": {
+                                "type": "string",
+                                "description": "A source id, or max:a|b / avg:a|b"
+                              },
+                              "hysteresis": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 10
+                              },
+                              "response": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 60
+                              },
+                              "step_up": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              "step_down": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              "target": {
+                                "type": "number",
+                                "minimum": 1,
+                                "maximum": 60
+                              },
+                              "feel": {
+                                "enum": [
+                                  "gentle",
+                                  "normal",
+                                  "firm"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "mode"
+                            ]
+                          },
+                          "why": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "description": "The sentence the dashboard shows"
+                              },
+                              "mode": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "auto",
+                                      "fixed",
+                                      "curve",
+                                      "target",
+                                      "hardware"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "by": {
+                                "type": "string",
+                                "description": "What last set it"
+                              },
+                              "since": {
+                                "type": "integer"
+                              },
+                              "source": {
+                                "type": "string"
+                              },
+                              "temp": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "eased": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "used": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "curve": {
+                                "type": "integer"
+                              },
+                              "target": {
+                                "type": "integer"
+                              },
+                              "stepped": {
+                                "type": "integer"
+                              },
+                              "base": {
+                                "type": "integer"
+                              },
+                              "band": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "items": {
+                                  "type": "integer"
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "apart": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "duty": {
+                                    "type": "integer"
+                                  },
+                                  "from": {
+                                    "type": "string"
+                                  },
+                                  "gap": {
+                                    "type": "integer"
+                                  }
+                                }
+                              },
+                              "want": {
+                                "type": "integer"
+                              },
+                              "duty": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "health": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "status": {
+                                "enum": [
+                                  "learning",
+                                  "ok",
+                                  "drift"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "cpu",
+                              "liquid",
+                              "gpu",
+                              "other",
+                              "virtual"
+                            ]
+                          },
+                          "value": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "how": {
+                            "enum": [
+                              "diff",
+                              "offset"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "a": {
+                            "type": "string"
+                          },
+                          "b": {
+                            "type": "string"
+                          },
+                          "n": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "devices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "array",
+                              "items": {}
+                            },
+                            "description": "liquidctl status: name -> [value, unit]"
+                          },
+                          "info": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "items": {}
+                            }
+                          },
+                          "color": {
+                            "type": "object",
+                            "properties": {
+                              "channels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "modes": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "minItems": 2,
+                                  "maxItems": 2
+                                },
+                                "description": "mode -> [fewest, most] colours"
+                              }
+                            }
+                          },
+                          "lcd": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "lcd_frames": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "description": "frames sent, per device key"
+                    },
+                    "failed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "error": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "nvidia": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Why NVIDIA fans can't be controlled"
+                    },
+                    "openrgb": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "connected": {
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "devices": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              },
+                              "active": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "zones": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "modes": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "per_led": {
+                                      "type": "boolean"
+                                    },
+                                    "mode_colors": {
+                                      "type": "boolean"
+                                    },
+                                    "colors_min": {
+                                      "type": "integer"
+                                    },
+                                    "colors_max": {
+                                      "type": "integer"
+                                    },
+                                    "has_speed": {
+                                      "type": "boolean"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "live": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "hidden": {
+                                "type": "boolean"
+                              },
+                              "mode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "note": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "zones": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "colors": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "color": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "additionalProperties": {}
+                          },
+                          "description": "device -> channel -> the /api/color body"
+                        },
+                        "lcd": {
+                          "type": "object",
+                          "additionalProperties": {},
+                          "description": "device -> its screen settings"
+                        },
+                        "openrgb": {
+                          "type": "object",
+                          "additionalProperties": {},
+                          "description": "device id -> the /api/openrgb body"
+                        },
+                        "signal": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "color": {
+                              "type": "string",
+                              "pattern": "^#[0-9a-fA-F]{6}$"
+                            },
+                            "flash": {
+                              "type": "boolean"
+                            },
+                            "stall": {
+                              "type": "boolean"
+                            },
+                            "lost": {
+                              "type": "boolean"
+                            },
+                            "temp": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "source": {
+                                  "type": "string"
+                                },
+                                "above": {
+                                  "type": "number",
+                                  "minimum": 1,
+                                  "maximum": 110
+                                }
+                              },
+                              "required": [
+                                "source",
+                                "above"
+                              ]
+                            },
+                            "devices": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "description": "lc:<key> or orgb:<id>"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "signal": {
+                      "type": "object",
+                      "properties": {
+                        "active": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "presets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "alerts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "stall",
+                              "health",
+                              "write",
+                              "reclaim",
+                              "lost"
+                            ]
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "since": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "schedule": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "description": "HH:MM"
+                          },
+                          "profile": {
+                            "enum": [
+                              "power-saver",
+                              "balanced",
+                              "performance"
+                            ]
+                          },
+                          "preset": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "preset"
+                        ]
+                      }
+                    },
+                    "mqtt": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "connected": {
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "node": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "calibration_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "power_profile": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "reconnecting": {
+                      "type": "boolean"
+                    },
+                    "system": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "kernel": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "threads": {
+                          "type": "integer"
+                        },
+                        "os": {
+                          "type": "string"
+                        },
+                        "cpu_total": {
+                          "type": "number"
+                        },
+                        "cpu_cores": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          }
+                        },
+                        "mem": {
+                          "type": "object",
+                          "properties": {
+                            "total": {
+                              "type": "integer"
+                            },
+                            "available": {
+                              "type": "integer"
+                            },
+                            "cached": {
+                              "type": "integer"
+                            },
+                            "swap_total": {
+                              "type": "integer"
+                            },
+                            "swap_free": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "net": {
+                          "type": "object",
+                          "properties": {
+                            "rx": {
+                              "type": "number"
+                            },
+                            "tx": {
+                              "type": "number"
+                            }
+                          },
+                          "description": "bytes a second"
+                        },
+                        "disk": {
+                          "type": "object",
+                          "properties": {
+                            "total": {
+                              "type": "integer"
+                            },
+                            "free": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "load": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          }
+                        },
+                        "uptime": {
+                          "type": "integer"
+                        },
+                        "gpu_busy": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "freq": {
+                          "type": "object",
+                          "properties": {
+                            "avg": {
+                              "type": "integer"
+                            },
+                            "max": {
+                              "type": "integer"
+                            }
+                          },
+                          "description": "MHz"
+                        },
+                        "temps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "chip": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "fans": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "chip": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "rpm": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "description": "Editable settings, defaults, metadata and the setup checklist",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "values": {
+                      "type": "object",
+                      "properties": {
+                        "pump_min_duty": {
+                          "type": "integer",
+                          "minimum": 20,
+                          "maximum": 100
+                        },
+                        "fan_min_duty": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "case_fan_min_duty": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "gpu_fan_min_duty": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "release_duty": {
+                          "type": "integer",
+                          "minimum": 30,
+                          "maximum": 100
+                        },
+                        "keep_apart_rpm": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 300
+                        },
+                        "alert_webhook": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "poll_interval": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 10
+                        },
+                        "cpu_sensor": {
+                          "type": "string",
+                          "description": "\"auto\" or a chip from meta.cpu_chips"
+                        },
+                        "hwmon": {
+                          "type": "boolean"
+                        },
+                        "nvidia": {
+                          "type": "boolean"
+                        },
+                        "openrgb": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "port": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            },
+                            "exclude": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "fallback_curves": {
+                          "type": "object",
+                          "properties": {
+                            "pump": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "minItems": 2,
+                              "maxItems": 10
+                            },
+                            "fan": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "minItems": 2,
+                              "maxItems": 10
+                            }
+                          }
+                        },
+                        "mqtt": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "port": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            },
+                            "username": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "password": {
+                              "type": "string",
+                              "description": "Read back as ********",
+                              "maxLength": 200
+                            },
+                            "tls": {
+                              "type": "boolean"
+                            },
+                            "discovery_prefix": {
+                              "type": "string",
+                              "maxLength": 200
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "defaults": {
+                      "type": "object",
+                      "properties": {
+                        "pump_min_duty": {
+                          "type": "integer",
+                          "minimum": 20,
+                          "maximum": 100
+                        },
+                        "fan_min_duty": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "case_fan_min_duty": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "gpu_fan_min_duty": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "release_duty": {
+                          "type": "integer",
+                          "minimum": 30,
+                          "maximum": 100
+                        },
+                        "keep_apart_rpm": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 300
+                        },
+                        "alert_webhook": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "poll_interval": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 10
+                        },
+                        "cpu_sensor": {
+                          "type": "string",
+                          "description": "\"auto\" or a chip from meta.cpu_chips"
+                        },
+                        "hwmon": {
+                          "type": "boolean"
+                        },
+                        "nvidia": {
+                          "type": "boolean"
+                        },
+                        "openrgb": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "port": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            },
+                            "exclude": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "fallback_curves": {
+                          "type": "object",
+                          "properties": {
+                            "pump": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "minItems": 2,
+                              "maxItems": 10
+                            },
+                            "fan": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "minItems": 2,
+                              "maxItems": 10
+                            }
+                          }
+                        },
+                        "mqtt": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "host": {
+                              "type": "string"
+                            },
+                            "port": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            },
+                            "username": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "password": {
+                              "type": "string",
+                              "description": "Read back as ********",
+                              "maxLength": 200
+                            },
+                            "tls": {
+                              "type": "boolean"
+                            },
+                            "discovery_prefix": {
+                              "type": "string",
+                              "maxLength": 200
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "overridden": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "bind": {
+                          "type": "string"
+                        },
+                        "port": {
+                          "type": "integer"
+                        },
+                        "config_file": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "settings_file": {
+                          "type": "string"
+                        },
+                        "cpu_chips": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "cpu_sensor_now": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "running_as_root": {
+                          "type": "boolean"
+                        },
+                        "tls": {
+                          "type": "boolean"
+                        },
+                        "read_token": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "setup": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "enum": [
+                              "ok",
+                              "info",
+                              "warn",
+                              "error"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "fix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "description": "Partial object of editable keys (see README → Configuration)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pump_min_duty": {
+                    "type": "integer",
+                    "minimum": 20,
+                    "maximum": 100
+                  },
+                  "fan_min_duty": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "case_fan_min_duty": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "gpu_fan_min_duty": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "release_duty": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 100
+                  },
+                  "keep_apart_rpm": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 300
+                  },
+                  "alert_webhook": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "poll_interval": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 10
+                  },
+                  "cpu_sensor": {
+                    "type": "string",
+                    "description": "\"auto\" or a chip from meta.cpu_chips"
+                  },
+                  "hwmon": {
+                    "type": "boolean"
+                  },
+                  "nvidia": {
+                    "type": "boolean"
+                  },
+                  "openrgb": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "exclude": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "fallback_curves": {
+                    "type": "object",
+                    "properties": {
+                      "pump": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "minItems": 2,
+                        "maxItems": 10
+                      },
+                      "fan": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "minItems": 2,
+                        "maxItems": 10
+                      }
+                    }
+                  },
+                  "mqtt": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "username": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "password": {
+                        "type": "string",
+                        "description": "Read back as ********",
+                        "maxLength": 200
+                      },
+                      "tls": {
+                        "type": "boolean"
+                      },
+                      "discovery_prefix": {
+                        "type": "string",
+                        "maxLength": 200
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history": {
+      "get": {
+        "description": "Samples kept by the service (one per 10 s, 24 h): `{\"columns\": [\"t\", …], \"rows\": [[unix time, …], …]}`. `minutes` is 1–1440; `cols` keeps columns that equal or start with the given names",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "columns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cols",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/history.csv": {
+      "get": {
+        "description": "The same as CSV",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "Prometheus text: `thermalhub_temperature_celsius`, `thermalhub_fan_rpm`, `thermalhub_fan_duty_percent`, `thermalhub_alerts_active`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channel": {
+      "post": {
+        "description": "Sets one fan or pump: `{\"id\", \"mode\": \"hardware\"|\"curve\"|\"target\"|\"fixed\"|\"auto\", …}`, with the fields below for its mode. Returns the stored setting",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "auto",
+                      "fixed",
+                      "curve",
+                      "target",
+                      "hardware"
+                    ]
+                  },
+                  "duty": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "points": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "minItems": 2,
+                    "maxItems": 10
+                  },
+                  "source": {
+                    "type": "string",
+                    "description": "A source id, or max:a|b / avg:a|b"
+                  },
+                  "hysteresis": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  },
+                  "response": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 60
+                  },
+                  "step_up": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "step_down": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "target": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 60
+                  },
+                  "feel": {
+                    "enum": [
+                      "gentle",
+                      "normal",
+                      "firm"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "mode"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/color": {
+      "post": {
+        "description": "`{\"device\", \"channel\": \"sync\"|\"led1\"…, \"mode\", \"colors\": [\"#rrggbb\"], \"speed\": \"slowest\"…\"fastest\", \"direction\": \"forward\"|\"backward\"}`. Mode `temperature` takes `{\"source\": <sensor id>, \"colors\": [2–3 colours, cool to hot], \"range\": [low, high] °C}` instead: the service sends the matching steady colour whenever the sensor moves a whole degree into a new colour",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "device": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string",
+                    "description": "\"sync\", \"led1\", …"
+                  },
+                  "mode": {
+                    "type": "string"
+                  },
+                  "colors": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    }
+                  },
+                  "speed": {
+                    "enum": [
+                      "slowest",
+                      "slower",
+                      "normal",
+                      "faster",
+                      "fastest"
+                    ]
+                  },
+                  "direction": {
+                    "enum": [
+                      "forward",
+                      "backward"
+                    ]
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "range": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "required": [
+                  "device",
+                  "channel",
+                  "mode"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lcd": {
+      "post": {
+        "description": "`{\"device\", \"action\": \"brightness\"|\"orientation\"|\"screen\"|\"image\"|\"sensors\"|\"tilt\", \"value\"}`. `screen` takes `\"liquid\"`; `image` takes a picture as base64 or a `data:` URL (PNG, JPEG, GIF, WebP, BMP; up to 4096 × 4096 and a 4 MB request), cropped to the screen and sent again after reconnects and rotations; `sensors` takes `{\"pages\": [page, …up to 6], \"seconds\": 3–60}`, where a page is `[source id, …up to 3]` (temperatures), `[\"gauge\", source id]` (an arc, 20–100 °C or 20–50 °C for coolant), `[\"load\"]` (CPU and GPU usage with their temperatures), `[\"history\", source id, 10–60]` (the last minutes as a line) or `[\"image\"]`: drawn by the service, sent only when what it shows changes, a carousel when there is more than one page, and replaced by the coolant screen when ThermalHub stops; `tilt` (−45 to 45, clockwise) turns pictures and sensor screens for a pump head mounted at an angle",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "device": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "brightness",
+                      "orientation",
+                      "screen",
+                      "image",
+                      "sensors",
+                      "tilt"
+                    ]
+                  },
+                  "value": {}
+                },
+                "required": [
+                  "device",
+                  "action"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lcd/preview": {
+      "get": {
+        "description": "PNG of the last frame sent to that screen; 404 while the cooler shows its own coolant screen. `lcd_frames` in `/api/state` counts frames per device, so a client fetches it only when it changes",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "device",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/openrgb": {
+      "post": {
+        "description": "`{\"device\": \"<id>\", \"mode\", \"colors\": [\"#rrggbb\"], \"speed\": 0-100, \"zones\": {\"<zone name>\": \"#rrggbb\"}}`. `zones` colours single zones on a per-LED mode such as Direct; zones left out follow `colors[0]`. Mode `temperature` works as for `/api/color`, shown through the device's Direct or Static mode. `/api/state` lists each device's `zones`, and `openrgb.live` what every device shows now, hidden ones included (`name`, `hidden`, `mode`, `zones` with up to 12 sampled `colors` each, or a `note` when the mode runs on the device and can't be read back), re-read every poll",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "device": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string"
+                  },
+                  "colors": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    }
+                  },
+                  "speed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "zones": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    }
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "range": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "required": [
+                  "device",
+                  "mode"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lighting/sync": {
+      "post": {
+        "description": "`{\"mode\": \"static\"|\"off\"|\"temperature\", \"colors\": [\"#rrggbb\"], \"source\", \"range\"}` — one setting on every liquidctl and OpenRGB lighting device. Each device keeps it as its own setting, so changing one device later overrides it there. Returns `{\"devices\": <number set>, \"errors\": [\"<device>: <why>\"]}`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "static",
+                      "off",
+                      "temperature"
+                    ]
+                  },
+                  "colors": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    }
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "range": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/signal": {
+      "post": {
+        "description": "Alert lighting, off by default: `{\"enabled\", \"color\": \"#rrggbb\", \"flash\", \"stall\", \"lost\", \"temp\": {\"source\", \"above\": 30-110, or 1-50 on a difference sensor} | null, \"devices\": [\"lc:<key>\" | \"orgb:<id>\"]}`, any subset (no `devices`: every light ThermalHub sets). While a fan or pump has stopped, a liquidctl device is lost or the temperature is over the limit (it clears 3 °C below), those lights show the colour, flashing every poll if `flash`; then their own lighting comes back. Hidden OpenRGB devices and a paused OpenRGB are left alone. `{\"test\": true}` shows it for 10 s. `/api/state` has `settings.signal`, and `signal` with `active` (why it shows now, or null) and `targets`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "flash": {
+                    "type": "boolean"
+                  },
+                  "stall": {
+                    "type": "boolean"
+                  },
+                  "lost": {
+                    "type": "boolean"
+                  },
+                  "temp": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "above": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 110
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "above"
+                    ]
+                  },
+                  "devices": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "description": "lc:<key> or orgb:<id>"
+                    }
+                  },
+                  "test": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/presets": {
+      "post": {
+        "description": "`{\"name\"}` — save current settings",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/presets/apply": {
+      "post": {
+        "description": "`{\"name\"}`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health/reset": {
+      "post": {
+        "description": "`{\"id\"}` forgets a channel's health baseline (and a pump's coolant baseline), e.g. after replacing the fan; it is learned again",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/virtual": {
+      "post": {
+        "description": "`{\"sensors\": [...]}` replaces the virtual sensors (at most 8), made from real sensors: `{\"name\", \"kind\": \"diff\", \"a\", \"b\"}` reads A − B (e.g. coolant − case air) and `{\"name\", \"kind\": \"offset\", \"a\", \"n\"}` reads A + n °C (n −30 to 30). Each gets an id `virt:N`, kept when sent back with it, and is then a source like any other (curves, lighting, pump screen, history, MQTT, metrics). No reading if A or B has none. Removing one still in use returns 409. A difference is written with a sign in \"why\" text (`+3.1 °C`)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sensors": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "virt:N, kept when sent back"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "diff",
+                            "offset"
+                          ]
+                        },
+                        "a": {
+                          "type": "string"
+                        },
+                        "b": {
+                          "type": "string"
+                        },
+                        "n": {
+                          "type": "number",
+                          "minimum": -30,
+                          "maximum": 30
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "kind",
+                        "a"
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 8
+                  }
+                },
+                "required": [
+                  "sensors"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dustclear": {
+      "post": {
+        "description": "`{}` runs every controllable fan and pump at 100 % for 60 s, then puts each back to its setting (one never set goes back to auto); `{\"cancel\": true}` ends it early. Refused while a calibration runs. Seconds left are in `/api/state` `dust_left`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cancel": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calibrate": {
+      "post": {
+        "description": "`{\"id\"}` starts measuring a fan in the background (a minute or two): duty → rpm from 100 % down, each step read until the speed settles (3–8 s, the median of the last three readings), where it stops and where it restarts. Pumps are refused and AIO fans stay above their floor. Progress is in the channel's `calibrating`, the result in its `calibration` (`table`, `stops_at`, `starts_at`), an error in `calibration_error`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/bands": {
+      "post": {
+        "description": "`{\"id\", \"bands\": [[from, to], …]}` sets up to 4 rpm ranges a fan never sits in (some speeds make a case or radiator hum); `[]` removes them. Each is 20 rpm wide or more and they must not overlap. Needs the fan's calibration, which turns them into duties; bands whose duties touch are skipped as one. On a curve or target a duty inside a band runs just below it until it passes the band's middle by 2 %, then just above it until it falls 2 % under the middle; a Fixed duty runs at the band's nearer edge (the setting keeps the duty you chose). If the fan reads inside a band 8 s after a write (its calibration has drifted), that edge moves 1 % further out, up to 10 %; when its speed shows 1 % closer would be 10 rpm clear, it moves back in. A new calibration starts afresh. Floors, the fan's maximum and 100 % for a missing sensor or overheating win. The channel's `bands` in `/api/state` lists `{\"rpm\": [from, to], \"duty\": [first, last]}`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "bands": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "minItems": 0,
+                    "maxItems": 4
+                  }
+                },
+                "required": [
+                  "id",
+                  "bands"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/listen": {
+      "post": {
+        "description": "`{\"id\", \"duty\"}` holds a fan at a duty, for finding by ear the speeds that hum (not under its floor); each call starts its 120 s again, after which the fan's own setting comes back. `{\"id\", \"stop\": true}` ends it now. Nothing is saved. Refused during a calibration or dust clear. The channel's `listening` in `/api/state` is true meanwhile",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "duty": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "stop": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/game": {
+      "post": {
+        "description": "Game mode: `{\"enabled\": true, \"preset\": \"Gaming\"}`, any subset. While a game runs the preset is applied; when the last one ends the settings from before come back (kept in the state file across restarts), and schedules wait meanwhile. Steam games are found by their `reaper SteamLaunch AppId=` wrapper, every 5 s. `/api/state` has `game`: `enabled`, `preset`, `running` (e.g. `\"Steam game 1245620\"`, or null) and `active`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "preset": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/game/hook": {
+      "post": {
+        "description": "`{\"running\": true}` / `{\"running\": false}`: a game outside Steam started or ended, from GameMode's `[custom]` `start=` and `end=` scripts (see the README)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "running": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "running"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schedule": {
+      "post": {
+        "description": "`{\"rules\": [{\"at\": \"22:00\", \"preset\": \"Quiet\"}, {\"profile\": \"performance\", \"preset\": \"Gaming\"}]}` replaces the automatic rules (at most 20). Profiles: `power-saver`, `balanced`, `performance` (power-profiles-daemon). A rule fires when its time is reached or its profile becomes active, never at start-up",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "description": "HH:MM"
+                        },
+                        "profile": {
+                          "enum": [
+                            "power-saver",
+                            "balanced",
+                            "performance"
+                          ]
+                        },
+                        "preset": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "preset"
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 20
+                  }
+                },
+                "required": [
+                  "rules"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/presets/{name}": {
+      "delete": {
+        "description": "—",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/settings/reset": {
+      "post": {
+        "description": "`{}` — remove all dashboard overrides",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/token/rotate": {
+      "post": {
+        "description": "`{}` — returns `{\"token\"}`; the old token stops working",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/token/read": {
+      "post": {
+        "description": "`{\"enabled\": true}` creates a new read-only token and returns `{\"read_token\"}` (any previous one stops working); `{\"enabled\": false}` removes it",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rescan": {
+      "post": {
+        "description": "`{}` — re-detect hwmon, NVIDIA, liquidctl and OpenRGB",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reconnect": {
+      "post": {
+        "description": "`{}` — re-initialise liquidctl devices",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

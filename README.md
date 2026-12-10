@@ -251,6 +251,7 @@ can never lock you out.
 
 | Key | Default | Description |
 |---|---|---|
+| `config_version` | `1` | The config file's layout, written by setup. A config for a newer ThermalHub is refused instead of half understood |
 | `bind`, `port` | set by setup, `8420` | Listen address: `127.0.0.1` (this PC only, and Tailscale) or `0.0.0.0` (your network); `--local` and `--network` set it |
 | `token` | generated | API token; rotate from the dashboard |
 | `read_token` | none | Optional read-only token (GET routes only); create or remove it in the dashboard |
@@ -283,12 +284,12 @@ journalctl -u thermalhub -f                # logs
 All endpoints except `/api/health` require `Authorization: Bearer <token>`.
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8420/api/state | jq '.channels[] | {id, rpm, duty}'
-curl -s -H "Authorization: Bearer $TOKEN" -X POST http://localhost:8420/api/channel \
+curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8420/api/v1/state | jq '.channels[] | {id, rpm, duty}'
+curl -s -H "Authorization: Bearer $TOKEN" -X POST http://localhost:8420/api/v1/channel \
      -d '{"id":"hw:nct6798.nct6798.656:pwm2","mode":"curve","source":"cpu","points":[[40,25],[70,60],[85,100]]}'
 ```
 
-Full reference: [docs/api.md](docs/api.md).
+Scripts should use the `/api/v1/` paths: they, the MQTT topics, the metric names and the config keys are kept stable from 1.0 ([what is covered](docs/api.md#versions-and-stability)). Full reference: [docs/api.md](docs/api.md).
 
 ## Troubleshooting
 

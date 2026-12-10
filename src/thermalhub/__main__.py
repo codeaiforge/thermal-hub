@@ -35,6 +35,11 @@ from thermalhub import __version__
 HERE = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger("thermalhub")
 
+# The config file's layout (#47). A config without config_version is 1. Bump it with a step in
+# load_config when a key changes meaning, so older files keep working.
+CONFIG_VERSION = 1
+CONFIG_STEPS = {}  # version N -> N + 1: a function of the file's dict, run on every load; the file stays as written
+
 DEFAULT_CONFIG = {
     "bind": "0.0.0.0",
     "port": 8420,
@@ -83,6 +88,16 @@ def load_config(path):
             user = json.load(f)
         if not isinstance(user, dict):
             raise ValueError("must be a JSON object: { ... }")
+        v = user.pop("config_version", 1)
+        if type(v) is not int or v < 1:
+            raise ValueError("'config_version' must be a whole number, 1 or more")
+        if v > CONFIG_VERSION:
+            raise ValueError(
+                f"it is for a newer ThermalHub (config_version {v}; this one, {__version__}, reads up to "
+                f"{CONFIG_VERSION}): upgrade ThermalHub, or restore the config from before"
+            )
+        for n in range(v, CONFIG_VERSION):
+            user = CONFIG_STEPS[n](user)
         for k in ("fallback_curves", "openrgb", "mqtt"):
             if isinstance(user.get(k), dict):
                 cfg[k].update(user.pop(k))

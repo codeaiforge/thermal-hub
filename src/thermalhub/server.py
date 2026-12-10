@@ -33,6 +33,21 @@ def wrap_tls(httpd, cert, key):
 # access; no cookies are used, so "*" lets no page read anything without one. Controls stay same-origin.
 SHARED = ("/api/health", "/api/state")
 
+# The API version /api/v1/... serves (#47). Scripts use it: those paths and the fields docs/api.md
+# lists keep working until a v2. The bare /api/... paths are the dashboard's own and serve the same.
+API = 1
+
+# Still served, on the way out: never under /api/v1, and answered with a Deprecation header.
+DEPRECATED = {"/api/speed": "nzxt-bridge's speed call; use /api/v1/channel. Removed in 1.0"}
+
+
+def canonical(path):
+    """/api/v1/x -> /api/x, the name every route is handled under."""
+    if not path.startswith("/api/v1/"):
+        return path
+    bare = "/api/" + path[8:]
+    return path if bare in DEPRECATED else bare  # left as is, so it is a 404
+
 
 class Throttle:
     """Wrong tokens (#33): after LIMIT from one address within WINDOW s, it gets 429 without its
@@ -72,6 +87,7 @@ class Throttle:
 
 def make_handler(ctl, cfg):
     throttle = Throttle()
+    warned = set()  # deprecated paths already logged
 
     web_dir = os.path.realpath(cfg["web_dir"])
 
@@ -92,7 +108,9 @@ def make_handler(ctl, cfg):
             self.send_header("Referrer-Policy", "no-referrer")
             for k, v in headers:
                 self.send_header(k, v)
-            if self.command == "GET" and urlparse(self.path).path in SHARED:
+            if urlparse(self.path).path in DEPRECATED:
+                self.send_header("Deprecation", "true")
+            if self.command == "GET" and canonical(urlparse(self.path).path) in SHARED:
                 self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             self.wfile.write(body)
@@ -121,7 +139,7 @@ def make_handler(ctl, cfg):
 
         def _body(self):
             n = int(self.headers.get("Content-Length") or 0)
-            if n > (4 << 20 if self.path.startswith("/api/lcd") else 64 << 10):  # pictures for the LCD
+            if n > (4 << 20 if canonical(self.path).startswith("/api/lcd") else 64 << 10):  # pictures for the LCD
                 raise ApiError("body too large", 413)
             try:
                 return json.loads(self.rfile.read(n) or b"{}")
@@ -136,7 +154,7 @@ def make_handler(ctl, cfg):
 
         def _api(self, method, path, query=""):
             if path == "/api/health":
-                return self._send(200, {"ok": True})
+                return self._send(200, {"ok": True, "api": API})
             ip = self._client()
             wait = throttle.wait(ip)
             if wait:
@@ -197,6 +215,9 @@ def make_handler(ctl, cfg):
                         "/api/token/read": ctl.set_read_token,
                         "/api/rescan": ctl.rescan,
                     }
+                    if path in DEPRECATED and path not in warned:
+                        warned.add(path)
+                        log.warning("%s is deprecated: %s", path, DEPRECATED[path])
                     if path in routes:
                         return self._send(200, {"ok": True, "result": routes[path](body)})
                     if path == "/api/reconnect":
@@ -229,12 +250,12 @@ def make_handler(ctl, cfg):
         def do_GET(self):
             u = urlparse(self.path)
             if u.path.startswith("/api/") or u.path == "/metrics":
-                return self._api("GET", u.path, u.query)
+                return self._api("GET", canonical(u.path), u.query)
             return self._static(u.path)
 
         def do_OPTIONS(self):
             """CORS preflight for the routes another PC's dashboard reads (GET only, with a token)."""
-            if urlparse(self.path).path not in SHARED:
+            if canonical(urlparse(self.path).path) not in SHARED:
                 return self._send(404, {"error": "not found"})
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -246,9 +267,9 @@ def make_handler(ctl, cfg):
             self.end_headers()
 
         def do_POST(self):
-            return self._api("POST", urlparse(self.path).path)
+            return self._api("POST", canonical(urlparse(self.path).path))
 
         def do_DELETE(self):
-            return self._api("DELETE", urlparse(self.path).path)
+            return self._api("DELETE", canonical(urlparse(self.path).path))
 
     return Handler

@@ -65,7 +65,7 @@ def prometheus(sources, readings, labels, alerts):
             if r.get(key) is not None:
                 out.append(f'thermalhub_{metric}{{channel="{_label(cid)}",label="{_label(labels.get(cid, cid))}"}} {r[key]}')
     out += [
-        "# HELP thermalhub_alerts_active Active stall alerts.",
+        "# HELP thermalhub_alerts_active Active alerts of any kind.",
         "# TYPE thermalhub_alerts_active gauge",
         f"thermalhub_alerts_active {len(alerts)}",
     ]

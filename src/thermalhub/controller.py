@@ -64,6 +64,9 @@ SPEEDS = ["slowest", "slower", "normal", "faster", "fastest"]
 STATE_KEYS = ("channels", "color", "lcd", "openrgb")
 # Alert lighting: lights that show a problem across the room. Off until turned on.
 SIGNAL = {"enabled": False, "color": "#ff2d2d", "flash": True, "stall": True, "lost": True, "temp": None, "devices": []}
+# The state file's layout (#47). 1 is nzxt-bridge's {"speed": …}, converted by migrate_v1. Bump it
+# with a step in _load_state when a key changes meaning; the file from before is kept beside it.
+STATE_VERSION = 2
 SIGNAL_TEST = 10  # seconds the Test button shows the signal
 COMBINED = ("max:", "avg:")  # combined curve sources: max:a|b, avg:a|b
 STALL_SECONDS = 10  # 0 rpm for this long counts as a stall
@@ -114,6 +117,9 @@ def migrate_v1(st):
         if "speed" in p:
             p.setdefault("channels", {}).update(conv(p.pop("speed")))
     return st
+
+
+STATE_STEPS = {1: migrate_v1}  # version N -> N + 1, each a function of the loaded dict
 
 
 def _slept():
@@ -202,13 +208,30 @@ class Controller:
             "calibration": {},
             "health": {},
         }
+        path = self.cfg["state_file"]
         try:
-            with open(self.cfg["state_file"]) as f:
+            with open(path) as f:
                 st.update(json.load(f))
+            have = st.get("version", 1)
+            if have != STATE_VERSION:
+                # ponytail: a copy per version change; prune if versions ever pile up
+                shutil.copy2(path, f"{path}.v{have}")
+                log.info(
+                    "state file is version %s; this ThermalHub writes %s. The old one is kept as %s.v%s",
+                    have,
+                    STATE_VERSION,
+                    path,
+                    have,
+                )
+                if have > STATE_VERSION:
+                    log.warning("state file was written by a newer ThermalHub: settings it added may not work here")
+            for n in range(have, STATE_VERSION):
+                st = STATE_STEPS[n](st)
         except FileNotFoundError:
             pass
         except Exception as e:
             log.error("could not read state file: %s", e)
+        st["version"] = STATE_VERSION
         for k in ("channels", "color", "lcd", "openrgb", "presets", "hw_original"):
             st.setdefault(k, {})
         st.setdefault("schedule", [])
@@ -218,7 +241,7 @@ class Controller:
         st.setdefault("bands", {})
         st.setdefault("health", {})
         st["signal"] = {**SIGNAL, **st.get("signal", {})}
-        return migrate_v1(st)
+        return st
 
     def save(self):
         path = self.cfg["state_file"]

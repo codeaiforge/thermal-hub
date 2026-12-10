@@ -25,6 +25,9 @@ format:  ## Format Python code
 test:  ## Run the test suite
 	$(PY) -m pytest
 
+openapi:  ## Rewrite docs/openapi.json after changing docs/api.md or scripts/openapi.py
+	$(PY) scripts/openapi.py
+
 web:  ## Syntax-check the dashboard JavaScript
 	$(PY) scripts/check-web.py
 
