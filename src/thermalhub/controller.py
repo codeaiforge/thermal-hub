@@ -14,7 +14,7 @@ import threading
 import time
 import urllib.request
 
-from . import health
+from . import doctor, health
 from .history import STEP as HISTORY_STEP
 from .history import History, prometheus
 from .hwmon import HwmonBackend
@@ -2456,23 +2456,17 @@ class Controller:
                 )
             elif perm:
                 add("mobo", "warn", f"{len(perm)} fan header(s) not writable", "Permissions are missing.", SETUP)
-            elif any(c.chip == "nct6687" for c in case if not c.writable) and not os.path.isdir("/sys/module/nct6687"):
-                add(
-                    "mobo",
-                    "info",
-                    "Motherboard fans are read-only (Nuvoton NCT6687D)",
-                    "The kernel's nct6683 driver can only read this chip. Setup can build the out-of-tree "
-                    "nct6687d driver; read the warning it shows first.",
-                    "sudo thermalhub-setup --fan-driver=nct6687d",
-                )
             else:
                 ro = [c for c in case if not c.writable]
-                add(
-                    "mobo",
-                    "ok",
-                    f"{len(case) - len(ro)} motherboard fan header(s) controllable",
-                    f"{len(ro)} header(s) have no manual mode on this board." if ro else None,
-                )
+                if len(ro) == len(case):
+                    add("mobo", "warn", f"{len(case)} motherboard fan header(s) found, none controllable", None)
+                else:
+                    add(
+                        "mobo",
+                        "ok",
+                        f"{len(case) - len(ro)} motherboard fan header(s) controllable",
+                        f"{len(ro)} header(s) have no manual mode on this board." if ro else None,
+                    )
             wd = self.hw.watchdog_chips() if self.hw else []
             if wd and self.hw.watchdog_error:
                 add("safety", "warn", "The fan driver's safety lease can't be renewed", self.hw.watchdog_error, SETUP)
@@ -2483,6 +2477,12 @@ class Controller:
                     f"Kernel safety net on {', '.join(wd)}",
                     f"If ThermalHub stops responding, the fan driver hands these fans back to the BIOS within {self._lease()} s.",
                 )
+
+            # #45: why, and the fix for this machine. The unit hides the kernel log from the service; its
+            # root ExecStartPre saves the lines the rules use (thermalhub --kernel-log).
+            cal = {cid: c["table"] for cid, c in self.state["calibration"].items() if c.get("table")}
+            saved = os.path.join(os.path.dirname(self.cfg["state_file"]), doctor.KLOG_FILE)
+            out += doctor.findings(doctor.gather(klog=False, klog_file=saved), cal, list(self.alerts))
 
         if self.cpu_path:
             add("cpu", "ok", f"CPU temperature: {self.cpu_label}")

@@ -22,6 +22,19 @@ All notable changes to ThermalHub are documented here. The format follows
   being half understood. The state file gets a `version`, converted step by step the same way,
   and the file from before a version change is kept as `state.json.v<N>` (#47)
 
+- **Doctor** for fans Linux can't see or control: `sudo thermalhub --diagnose` and **Settings →
+  Setup** name the fix for this machine and what it risks, from the board, the loaded drivers,
+  the kernel command line, `/etc/modprobe.d`, Secure Boot and (as root) the kernel log. It knows
+  ACPI conflicts on Super-I/O ports (the it87 driver's own `ignore_resource_conflict` before the
+  system-wide `acpi_enforce_resources=lax`), Gigabyte boards that need the out-of-tree it87, a
+  read-only NCT6687D, a driver Secure Boot refuses (`mokutil --import` of the DKMS key), nct6687's
+  "EC base I/O port unconfigured", blacklisting files, MSI's Smart Fan Mode taking fans back, a
+  header in the wrong DC/PWM mode (from its calibration) and laptops. It never changes anything:
+  every fix is a command to copy or a BIOS step. `--probe-chip` (opt-in, root) reads the fan
+  chip's ID from its I/O ports with sensors-detect's sequence, refusing while a fan driver is
+  loaded, and names the chip and the driver it needs. The service can't read the kernel log, so
+  a new root `ExecStartPre` saves just the lines the rules use for **Settings → Setup** (#45)
+
 ### Deprecated
 
 - `POST /api/speed`, nzxt-bridge's call: it answers with a `Deprecation` header, isn't served
@@ -29,6 +42,8 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Fixed
 
+- With every motherboard header read-only, **Settings → Setup** said "ok: 0 headers controllable";
+  it now warns
 - `thermalhub_alerts_active` was described as counting stall alerts; it counts every kind
 
 ## [0.8.0] — 2026-12-10

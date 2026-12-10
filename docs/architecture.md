@@ -174,6 +174,12 @@ MEDIUM before 0.7), measured on the dev machine with the NVIDIA drop-in, which r
 with only `CAP_SYS_ADMIN`; without the drop-in it runs as the `thermalhub` user and scores lower.
 Checked there with the Kraken, OpenRGB, nct6687d headers and NVIDIA fan control.
 
+One step runs as root: `ExecStartPre=-+… --kernel-log`, before each start. It reads the kernel
+log, keeps only the lines the doctor's rules use (ACPI conflicts on the fan chip's ports, fan
+drivers found or refused, module signature rejections; at most 50) and writes them to
+`/var/lib/thermalhub/kernel-log.txt` for the service, which can't read the log itself. It takes no
+input but the config file's `state_file`, and the `-` keeps a failure from stopping the start.
+
 Off on purpose, as the unit's comments say:
 
 * `ProtectKernelTunables`: makes `/sys` read-only, so no fan writes.

@@ -8,7 +8,7 @@ import os
 from .util import read_text
 
 
-def diagnose(find_liquidctl_devices, cfg):
+def diagnose(find_liquidctl_devices, cfg, probe=False):
     """Print what the service user can see and do. Run as: sudo -u thermalhub <venv python> bridge.py --diagnose"""
     import grp
     import pwd
@@ -80,6 +80,22 @@ def diagnose(find_liquidctl_devices, cfg):
             f"   {c.id:40s} {c.label:14s} rpm={r['rpm']} duty={r['duty']}%  writable={c.writable}"
             + (f"  ({c.note})" if c.note else "")
         )
+    print("\n== Doctor: fans that can't be seen or controlled ==")
+    from . import doctor
+
+    cal = {}
+    try:
+        import json
+
+        with open(cfg["state_file"]) as f:
+            cal = {cid: c["table"] for cid, c in json.load(f).get("calibration", {}).items() if c.get("table")}
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    found = doctor.findings(doctor.gather(probe=probe), cal)
+    if not found:
+        print("   nothing to fix")
+    for d in found:
+        print(f"   [{d['status']}] {d['title']}\n      {d['detail']}" + (f"\n      Fix: {d['fix']}" if d["fix"] else ""))
     print("\n== NVIDIA ==")
     from .nvidia import NvBackend
 

@@ -469,8 +469,10 @@ def test_setup_points_a_read_only_nct6687_at_the_out_of_tree_driver(hwmon, make_
     import glob
     import os
 
-    isdir = os.path.isdir
-    monkeypatch.setattr(os.path, "isdir", lambda p: False if p == "/sys/module/nct6687" else isdir(p))  # not this PC's
+    listdir = os.listdir
+    monkeypatch.setattr(
+        os, "listdir", lambda p: [m for m in listdir(p) if m != "nct6687"] if p == "/sys/module" else listdir(p)
+    )  # not this PC's
 
     nct = hwmon["nct"]  # the in-kernel nct6683 shows an NCT6687D as "nct6687", with no pwmN_enable
     with open(f"{nct}/name", "w") as f:
@@ -478,8 +480,8 @@ def test_setup_points_a_read_only_nct6687_at_the_out_of_tree_driver(hwmon, make_
     for p in glob.glob(f"{nct}/pwm*_enable"):
         os.remove(p)
     ctl = make_controller()
-    mobo = next(c for c in ctl.setup_checks() if c["id"] == "mobo")
-    assert mobo["fix"] == "sudo thermalhub-setup --fan-driver=nct6687d"
+    fix = next(c for c in ctl.setup_checks() if c["id"] == "doctor:nct6687")
+    assert fix["fix"] == "sudo thermalhub-setup --fan-driver=nct6687d"
     assert [c.label for c in ctl.channels().values() if getattr(c, "chip", "") == "nct6687"] == [
         "CPU Fan",
         "Pump Fan",
@@ -766,3 +768,215 @@ def test_config_steps_run_from_the_file_version(tmp_path, monkeypatch):
         json.dumps({"config_version": 2, "token": "0123456789abcdef", "port": 8600, "state_file": str(tmp_path / "s.json")})
     )
     assert m.load_config(str(p))["port"] == 8600  # already 2: no step
+
+
+def _facts(**kw):
+    f = {
+        "vendor": "",
+        "board": "",
+        "chassis": "3",
+        "chips": [],
+        "fans": [],
+        "modules": [],
+        "cmdline": "",
+        "blacklists": {},
+        "secure_boot": False,
+        "fan_driver": None,
+        "klog": "",
+        "root": True,
+    }
+    return {**f, **kw}
+
+
+def test_doctor_names_the_fix(tmp_path):
+    """#45: each rule from facts alone; nothing is changed, only named."""
+    from thermalhub.doctor import findings
+
+    def ids(**kw):
+        return [d["id"] for d in findings(_facts(**kw))]
+
+    rw = [{"chip": "nct6798", "writable": True, "note": None}]
+    assert ids(fans=rw) == []  # a working board: nothing to say
+    assert ids(chassis="10") == ["doctor:laptop"]
+    gb = "Gigabyte Technology Co., Ltd."
+    assert ids(vendor=gb) == ["doctor:it87"]
+    acpi = (
+        "[ 3.1] it87: Found IT8689E chip at 0xa40, revision 1\n"
+        "[ 3.2] ACPI Warning: SystemIO range 0x0000000000000A45-0x0000000000000A46 conflicts with OpRegion "
+        "0x0000000000000A45-0x0000000000000A46 (\\GSA1.SIO1) (20230628/utaddress-204)"
+    )
+    smbus = "ACPI Warning: SystemIO range 0x000000000000EFA0-0x000000000000EFBF conflicts with OpRegion 0x000000000000EFA0 (\\_SB.PCI0.SBUS.SMBI)"
+    assert ids(klog=smbus) == []  # the common, harmless SMBus one is not a fan problem
+    acpi_fix = findings(_facts(vendor=gb, klog=acpi))[0]
+    assert acpi_fix["id"] == "doctor:acpi" and "ignore_resource_conflict=1" in acpi_fix["fix"]
+    nct = "nct6775: ACPI resource conflict, cannot use"
+    assert "--acpi-lax" in findings(_facts(klog=nct))[0]["fix"]
+    assert ids(klog=nct, cmdline="ro acpi_enforce_resources=lax") == []  # already done: not suggested again
+    assert ids(klog=None, root=False) == ["doctor:need-root"]
+    assert ids(blacklists={"it87": "/etc/modprobe.d/old.conf"}) == ["doctor:blacklist-it87"]
+    signing = findings(_facts(fan_driver="nct6687d", secure_boot=True, fans=rw))
+    assert [d["id"] for d in signing] == ["doctor:signing"] and "mokutil --import" in signing[0]["fix"]
+    assert ids(fan_driver="nct6687d", klog="nct6687: EC base I/O port unconfigured", fans=rw) == ["doctor:nct6687-ec"]
+    assert ids(fan_driver="it87", fans=rw) == ["doctor:fan-driver"]
+    ro = [{"chip": "nct6687", "writable": False, "note": "no manual-mode control on this header"}]
+    assert ids(fans=ro) == ["doctor:nct6687"]
+    assert ids(fans=ro, modules=["nct6687"]) == []
+    assert ids(vendor=gb, fan_driver="it87", modules=["it87"], fans=[{**ro[0], "chip": "it8689"}]) == ["doctor:gigabyte-chip"]
+    msi = findings(_facts(vendor="Micro-Star International Co., Ltd.", fans=rw), alerts=["reclaim:hw:nct6687.0:pwm2"])
+    assert [d["id"] for d in msi] == ["doctor:msi-smart-fan"]
+    flat = {"hw:x:pwm1": [[100, 1210], [70, 1190], [40, 1150], [20, 0]], "hw:x:pwm2": [[100, 1500], [50, 750], [20, 300]]}
+    assert [d["id"] for d in findings(_facts(fans=rw), flat)] == ["doctor:flat:hw:x:pwm1"]
+
+
+def test_doctor_fixes_are_commands_to_copy():
+    """The dashboard's Copy button copies `fix` as is: only a command, never prose or BIOS steps."""
+    from thermalhub.doctor import findings
+
+    gb, rw = "Gigabyte Technology Co., Ltd.", [{"chip": "x", "writable": True, "note": None}]
+    cases = [
+        _facts(vendor=gb),
+        _facts(vendor=gb, klog="it87: x\nACPI Warning: SystemIO range 0x0A45-0x0A46 conflicts with OpRegion"),
+        _facts(klog="nct6775: ACPI resource conflict"),
+        _facts(klog=None, root=False),
+        _facts(blacklists={"it87": "/etc/modprobe.d/x.conf"}),
+        _facts(fan_driver="nct6687d", secure_boot=True, fans=rw),
+        _facts(fan_driver="nct6687d", klog="EC base I/O port unconfigured", fans=rw),
+        _facts(fan_driver="it87", fans=rw),
+        _facts(fans=[{"chip": "nct6687", "writable": False, "note": None}]),
+    ]
+    fixes = [d["fix"] for f in cases for d in findings(f) if d["fix"]]
+    assert len(fixes) == 9
+    for fix in fixes:
+        assert fix.startswith(("sudo ", "sudoedit ", "echo ")) and "then" not in fix and "→" not in fix, fix
+
+
+def test_doctor_gathers_without_root():
+    from thermalhub.doctor import gather
+
+    f = gather(klog=False)
+    assert f["klog"] is None and isinstance(f["fans"], list) and isinstance(f["modules"], list)
+
+
+class FakeSuperIO:
+    """/dev/port with one chip at `addr`: it answers registers 0x20/0x21 only after its unlock
+    sequence, and goes back to waiting for it after sensors-detect's exit sequence. Records writes."""
+
+    def __init__(self, addr, devid, unlock):
+        self.addr, self.devid, self.unlock = addr, devid, list(unlock)
+        self.pos, self.idx, self.keys, self.unlocked, self.writes = 0, 0, [], False, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def seek(self, pos):
+        self.pos = pos
+
+    def write(self, b):
+        v = b[0]
+        self.writes.append((self.pos, v))
+        if self.pos == self.addr:
+            if v == 0xAA and self.unlock == [0x87, 0x87]:
+                self.unlocked = False  # Nuvoton/Winbond/Fintek leave config mode on 0xaa; ITE only on 02 -> 02
+            self.keys = (self.keys + [v])[-len(self.unlock) :]
+            if self.keys == self.unlock:
+                self.unlocked = True
+            self.idx = v
+        elif self.pos == self.addr + 1 and self.idx == 0x02 and v == 0x02:
+            self.unlocked = False
+
+    def read(self, n):
+        if self.pos == self.addr + 1 and self.unlocked and self.idx in (0x20, 0x21):
+            return bytes([self.devid >> 8 if self.idx == 0x20 else self.devid & 0xFF])
+        return b"\xff"
+
+
+def test_probe_chip_reads_the_id_as_sensors_detect_does(monkeypatch):
+    import builtins
+
+    from thermalhub import doctor
+
+    real_open, isdir = builtins.open, doctor.os.path.isdir
+    monkeypatch.setattr(doctor.os.path, "isdir", lambda p: False if p.startswith("/sys/module/") else isdir(p))
+
+    def probe(chip):
+        monkeypatch.setattr(builtins, "open", lambda p, *a, **k: chip if p == "/dev/port" else real_open(p, *a, **k))
+        return doctor.probe_chip()
+
+    nct = FakeSuperIO(0x2E, 0xD42B, [0x87, 0x87])  # NCT6798D, revision bits under the mask
+    assert probe(nct) == {"port": 0x2E, "id": 0xD42B, "name": "Nuvoton NCT6798D", "driver": "nct6775"}
+    # sensors-detect: exit first, unlock, read 0x20 then 0x21, exit (aa, then 02 to 02)
+    assert nct.writes == [
+        (0x2E, 0xAA),
+        (0x2E, 0x02),
+        (0x2F, 0x02),
+        (0x2E, 0x87),
+        (0x2E, 0x87),
+        (0x2E, 0x20),
+        (0x2E, 0x21),
+        (0x2E, 0xAA),
+        (0x2E, 0x02),
+        (0x2F, 0x02),
+    ]
+    assert not nct.unlocked  # left the chip as it found it
+    ite = FakeSuperIO(0x4E, 0x8689, [0x87, 0x01, 0x55, 0xAA])  # IT8689E, Gigabyte, at 0x4e
+    assert probe(ite) == {"port": 0x4E, "id": 0x8689, "name": "ITE IT8689E", "driver": "it87*"}
+    assert probe(FakeSuperIO(0x2E, 0xD592, [0x87, 0x87]))["driver"] == "nct6687d*"  # NCT6687D: out-of-tree
+    assert probe(FakeSuperIO(0x2E, 0x8628, [0x87, 0x01, 0x55, 0x55]))["driver"] == "it87"  # IT8628E: the kernel's
+    assert probe(FakeSuperIO(0x2E, 0x1234, [0x99])) is None  # nothing answered
+
+    def denied(p, *a, **k):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(builtins, "open", denied)
+    assert "lockdown" in doctor.probe_chip()["error"]
+    monkeypatch.setattr(doctor.os.path, "isdir", lambda p: p == "/sys/module/it87")
+    assert "driver is loaded" in doctor.probe_chip()["error"]  # never under a loaded driver
+
+
+def test_doctor_chip_finding_names_the_driver():
+    from thermalhub.doctor import findings
+
+    def one(chip):
+        return findings(_facts(chip=chip))[0]
+
+    oot = one({"port": 0x2E, "id": 0x8689, "name": "ITE IT8689E", "driver": "it87*"})
+    assert oot["fix"] == "sudo thermalhub-setup --fan-driver=it87" and "IT8689E" in oot["title"]
+    assert one({"port": 0x2E, "id": 0xD42B, "name": "Nuvoton NCT6798D", "driver": "nct6775"})["fix"] == "sudo thermalhub-setup"
+    assert one({"port": 0x2E, "id": 0xB270, "name": "Nuvoton NCT6681D/NCT6682D", "driver": None})["fix"] is None
+    assert one({"error": "a fan-chip driver is loaded"})["id"] == "doctor:chip"
+
+
+def test_kernel_lines_keep_only_what_the_rules_use(tmp_path, monkeypatch):
+    """Real lines from it87 issue #137 (the conflict's addresses as the kernel prints them), and the
+    file the unit's root ExecStartPre writes for the service."""
+    import subprocess
+
+    import thermalhub.__main__ as m
+    from thermalhub import doctor
+
+    klog = "\n".join(
+        [
+            "[    1.0] usb 1-1: new high-speed USB device number 2 using xhci_hcd",
+            "[    3.1] it87: Found IT8728F chip at 0xa00, revision 0",
+            "[    3.2] ACPI Warning: SystemIO range 0x0000000000000A05-0x0000000000000A06 conflicts with OpRegion "
+            "0x0000000000000A05-0x0000000000000A06 (\\_GPE.HWM) (20230628/utaddress-204)",
+            "[    3.2] ACPI: OSL: Resource conflict; ACPI support missing from driver?",
+            "[    3.3] ACPI Warning: SystemIO range 0x000000000000EFA0-0x000000000000EFBF conflicts with OpRegion "
+            "0x000000000000EFA0-0x000000000000EFAF (\\_SB.PCI0.SBUS.SMBI) (20230628/utaddress-204)",
+            "[    5.0] nct6687: loading out-of-tree module taints kernel.",
+            "[    5.1] Loading of module with unavailable key is rejected",
+        ]
+    )
+    kept = doctor.kernel_lines(klog)
+    assert kept == [ln.strip() for ln in klog.splitlines() if "it87" in ln or "0A05" in ln or "unavailable key" in ln]
+    f = doctor.findings(_facts(klog="\n".join(kept)))
+    assert f[0]["id"] == "doctor:acpi" and "ignore_resource_conflict" in f[0]["fix"]  # it87 named elsewhere in the log
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, klog, ""))
+    m.save_kernel_lines({"state_file": str(tmp_path / "state.json")})
+    saved = tmp_path / doctor.KLOG_FILE
+    assert saved.read_text().splitlines() == kept
+    assert doctor.gather(klog=False, klog_file=str(saved))["klog"].splitlines() == kept  # what the service reads

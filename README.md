@@ -273,6 +273,8 @@ can never lock you out.
 ```text
 thermalhub --version
 sudo -u thermalhub thermalhub --diagnose   # what the service can see and write
+sudo thermalhub --diagnose                 # as root: the doctor also reads the kernel log
+sudo thermalhub --diagnose --probe-chip    # and reads the fan chip's ID (opt-in; see troubleshooting)
 sudo thermalhub-setup [options]            # check and repair the installation
 sudo thermalhub-setup --link               # show the dashboard link and QR code again
 systemctl status thermalhub                # service state

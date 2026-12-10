@@ -129,6 +129,30 @@ def check_config(cfg):
             raise ValueError(f"'{k}' {cfg[k]} cannot be read")
 
 
+def save_kernel_lines(cfg):
+    """Run as root before the service starts (the unit's ExecStartPre=-+): keep the few kernel log
+    lines the doctor's rules use where the service, which can't read the log, finds them (#45)."""
+    import pwd
+    import subprocess
+
+    from thermalhub.doctor import KLOG_FILE, kernel_lines
+
+    path = os.path.join(os.path.dirname(cfg["state_file"]), KLOG_FILE)
+    try:
+        klog = subprocess.run(["dmesg"], capture_output=True, text=True, timeout=5, check=True).stdout
+        with open(path + ".tmp", "w") as f:
+            f.write("".join(ln + "\n" for ln in kernel_lines(klog)))
+        if os.geteuid() == 0:  # the service user must be able to read what root wrote
+            try:
+                u = pwd.getpwnam("thermalhub")
+                os.chown(path + ".tmp", u.pw_uid, u.pw_gid)
+            except KeyError:
+                pass  # running from source, without the service user
+        os.replace(path + ".tmp", path)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("could not save the kernel log lines for the doctor: %s", e)
+
+
 class Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         """A client that drops or speaks plain HTTP to the HTTPS port (an old http:// bookmark) is
@@ -157,6 +181,12 @@ def main():
     ap.add_argument("--report", action="store_true", help="print a hardware report to paste into an issue and exit")
     ap.add_argument("--release", action="store_true", help="hand every channel back to safe control and exit")
     ap.add_argument("--check-config", action="store_true", help="check the config file and exit (78 if it is broken)")
+    ap.add_argument(
+        "--probe-chip",
+        action="store_true",
+        help="with --diagnose, as root: read the fan chip's ID from its I/O ports, as sensors-detect does",
+    )
+    ap.add_argument("--kernel-log", action="store_true", help=argparse.SUPPRESS)  # the unit's root ExecStartPre (#45)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -172,12 +202,16 @@ def main():
     if args.check_config:
         print(f"{args.config}: OK")
         return
+    if args.kernel_log:
+        return save_kernel_lines(cfg)
 
     if args.diagnose or args.report:
         logging.getLogger().setLevel(logging.WARNING)
         from thermalhub.diagnose import diagnose, report
 
-        return (report if args.report else diagnose)(find_devices, cfg)
+        if args.report:
+            return report(find_devices, cfg)
+        return diagnose(find_devices, cfg, probe=args.probe_chip)
 
     from thermalhub.controller import Controller
 

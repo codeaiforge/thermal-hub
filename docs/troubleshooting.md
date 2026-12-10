@@ -25,10 +25,32 @@ After **New token**, other devices need the new one.
 * `--diagnose` shows whether `/dev/hidraw*` is writable for `thermalhub`; if not, run
   `sudo thermalhub-setup` to restore the udev rules and ACLs.
 
-### No motherboard fans
-Run `sudo thermalhub-setup`. If it reports an ACPI conflict, see
-[hardware.md](hardware.md#motherboard-fans-hwmon). If no driver matches, your board may need a
-newer kernel or an out-of-tree driver.
+### No motherboard fans, or fans that can't be controlled
+Run `sudo thermalhub-setup`, then:
+
+```bash
+sudo thermalhub --diagnose
+```
+
+Its **Doctor** section (also in **Settings → Setup**, without the kernel log) names the fix for
+this machine, and what it risks: the firmware (ACPI) reserving the chip, a Gigabyte board that
+needs the out-of-tree it87 driver, an MSI board whose NCT6687D the kernel only reads, a driver
+Secure Boot refuses (enrolling its key), a driver blocked by a file in `/etc/modprobe.d`, an MSI
+BIOS that keeps taking the fans back (Smart Fan Mode), a header in the wrong DC/PWM mode for its
+fan, or a laptop whose fans belong to the embedded controller. It never changes anything itself.
+Run as root, it also reads the kernel log; the service can't, so each time it starts, a small
+root step saves the few lines the doctor uses for **Settings → Setup**. If no driver is loaded at
+all, it can also read the fan chip's ID from its I/O ports, as `sensors-detect` does, and name the
+chip and its driver:
+
+```bash
+sudo thermalhub --diagnose --probe-chip
+```
+
+That is opt-in because the firmware may use the chip at the same moment (the same risk as
+`sensors-detect`); it refuses while a fan-chip driver is loaded, and kernel lockdown (Secure Boot
+on some distributions) blocks it. See [hardware.md](hardware.md#motherboard-fans-hwmon) for the
+drivers.
 
 ### Fans changed speed when ThermalHub stopped
 That is the hand-back: motherboard and GPU fans return to BIOS/driver control and AIO channels on

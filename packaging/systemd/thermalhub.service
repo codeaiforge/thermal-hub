@@ -11,6 +11,10 @@ Type=notify
 WatchdogSec=60
 User=thermalhub
 Group=thermalhub
+# As root ("+"), and never stopping the start ("-"): keep the few kernel log lines the doctor's rules
+# use (ACPI conflicts on the fan chip, drivers refused or found) where the service, which can't read
+# the kernel log (ProtectKernelLogs), finds them for Settings -> Setup (#45).
+ExecStartPre=-+/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json --kernel-log
 ExecStart=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json
 # Runs after every stop, including crashes and kill -9: hands fans back to the BIOS/driver.
 ExecStopPost=/opt/thermalhub/bin/thermalhub --config /etc/thermalhub/config.json --release
