@@ -6,27 +6,12 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
+## [0.8.0] — 2026-12-10
 
-- **Skip speeds**: per fan, up to 4 rpm bands it never sits in (some speeds make a case or
-  radiator hum), under the fan's calibration line. A curve or target whose duty falls in a band
-  runs just below it until the duty passes the band's middle, then just above it, with 2 % of
-  hysteresis; a Fixed duty runs at the band's nearer edge. Bands that touch are skipped as one.
-  If a fan reads inside a band anyway (its calibration has drifted), ThermalHub moves that edge
-  further out until it reads clear, and back in when the fan slows again (after a clean). **Find by ear** holds the fan at a speed you slide to, and
-  **Hums here** adds a band around it. Floors, the maximum and 100 % for a missing sensor or
-  overheating win. "Why this speed" says when a band was skipped. All of it works in the demo
-  too. New `POST /api/bands` and `POST /api/listen` (#41)
-- **Keep matched fans apart** (Settings → Quiet): identical fans a few rpm apart throb. With
-  `keep_apart_rpm` set, a calibrated fan on a curve or target is raised just enough (at most 5 %,
-  written even when under the usual 2 % step) to turn that many rpm away from every other
-  calibrated fan ThermalHub drives, whatever their settings, from each fan's calibration table
-  and its own current duty. Fixed fans keep the duty you chose and are steered around. "Why this speed" says so (#40)
-- **Game mode**: apply a preset while a game runs, and put the settings from before back when
-  the last game ends (kept in the state file, so a restart mid-game still does). Steam games
-  are found by themselves from Steam's `reaper` wrapper; other games through a GameMode
-  `[custom]` hook (`POST /api/game/hook`, README). Presets include lighting, so a game can get
-  its own colours too. Schedules wait while a game runs (#36)
+Context-aware control: fans that hold the coolant at a temperature, follow what the PC is doing,
+stay out of each other's way and skip the speeds that hum.
+
+### Added
 
 - **Target** mode: hold the coolant at a temperature (for example 34 °C) with as little fan as
   it takes, set as **gentle**, **normal** or **firm** instead of control gains. Coolant only, or
@@ -34,26 +19,44 @@ All notable changes to ThermalHub are documented here. The format follows
   fan's floor and maximum, with a limit on how fast it moves, that can't wind up; 100 % when the
   sensor has no reading or the coolant is 8 °C over. Tested against a simulated loop with a
   lagging sensor and a sudden extra load (#38)
-
 - **Virtual sensors**: a sensor made from others, kept in the state file and usable like any
   sensor (curves, lighting, pump screen, history, MQTT, metrics). A **difference** (A − B, e.g.
   coolant − case air: delta-T for radiator fans) or an **offset** (A + n °C, for a sensor that
   reads high). A curve on a difference gets a 0–30° axis, alert lighting a 1–50° limit and
-  temperature colours a range of a few degrees; °F shows differences as differences.
-  The card says when B only approximates the air, and that a fan curve on coolant − air partly
-  reacts to its own fans (#37)
-
+  temperature colours a range of a few degrees; °F shows differences as differences. The card
+  says when B only approximates the air, and that a fan curve on coolant − air partly reacts to
+  its own fans (#37)
+- **Game mode**: apply a preset while a game runs, and put the settings from before back when
+  the last game ends (kept in the state file, so a restart mid-game still does). Steam games
+  are found by themselves from Steam's `reaper` wrapper; other games through a GameMode
+  `[custom]` hook (`POST /api/game/hook`, README). Presets include lighting, so a game can get
+  its own colours too. Schedules wait while a game runs (#36)
+- **Keep matched fans apart** (Settings → Quiet): identical fans a few rpm apart throb. With
+  `keep_apart_rpm` set, a calibrated fan on a curve or target is raised just enough (at most 5 %,
+  written even when under the usual 2 % step) to turn that many rpm away from every other
+  calibrated fan ThermalHub drives, whatever their settings, from each fan's calibration table
+  and its own current duty. Fixed fans keep the duty you chose and are steered around. "Why
+  this speed" says so (#40)
+- **Skip speeds**: per fan, up to 4 rpm bands it never sits in (some speeds make a case or
+  radiator hum), under the fan's calibration line. A curve or target whose duty falls in a band
+  runs just below it until the duty passes the band's middle, then just above it, with 2 % of
+  hysteresis; a Fixed duty runs at the band's nearer edge. Bands that touch are skipped as one.
+  If a fan reads inside a band anyway (its calibration has drifted), ThermalHub moves that edge
+  further out until it reads clear, and back in when the fan slows again (after a clean).
+  **Find by ear** holds the fan at a speed you slide to, and **Hums here** adds a band around
+  it. Floors, the maximum and 100 % for a missing sensor or overheating win. "Why this speed"
+  says when a band was skipped. All of it works in the demo too. New `POST /api/bands` and
+  `POST /api/listen` (#41)
+- Curves can limit how fast fans speed up and slow down, separately (**Speed up** and **Slow
+  down**, % a second), so fans can react quickly to heat but not drop right after a short load.
+  "Why this speed" says when a limit holds the duty back. A new setting and a missing sensor
+  are never slowed (#39)
 - **Dust clear** under Presets: every fan and pump at 100 % for 60 s, for example while you
   blow the dust out, then each back to its setting; **Stop** ends it early. Curves are held
   meanwhile, and a calibration can't start (#42)
 - Temperatures in **°F**: a °C/°F switch on the Temperatures card, kept per browser. Readings,
   the history chart, curve editors, hysteresis, alert lighting and temperature-colour limits,
   "why this speed", health and alerts follow it; the service, API, config and MQTT keep °C (#42)
-
-- Curves can limit how fast fans speed up and slow down, separately (**Speed up** and **Slow
-  down**, % a second), so fans can react quickly to heat but not drop right after a short load.
-  "Why this speed" says when a limit holds the duty back. A new setting and a missing sensor
-  are never slowed (#39)
 
 ## [0.7.0] — 2026-12-09
 
@@ -331,7 +334,8 @@ First public release.
 - Installs of the pre-release `nzxt-bridge` are migrated automatically: configuration, token,
   fan settings and presets are carried over and the old service, rules and user are removed.
 
-[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/codeaiforge/thermal-hub/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/codeaiforge/thermal-hub/compare/v0.4.1...v0.5.0
