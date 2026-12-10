@@ -160,7 +160,7 @@ def test_holds_the_fans_then_puts_them_back(ctl, hwmon):
         with pytest.raises(ApiError) as e:
             refused()
         assert e.value.code == 409
-    t0 = ctl.bench.t0
+    t0 = ctl.bench.t0 = ctl.bench.next_sample = ctl.bench.last = 1000.0  # round: (t0 + 120) - t0 must be 120
     for t in range(0, 121, 2):
         ctl._bench_tick(t0 + t)
     assert ctl.bench.phase == "load" and len(ctl.loads) == 1
@@ -181,7 +181,7 @@ def test_stops_safely(ctl, hwmon):
     ctl.benchmark({"cancel": True})
     assert ctl.bench is None and ctl.state["benchmarks"][-1]["aborted"] == "stopped by hand"
     ctl.benchmark({"minutes": 2})
-    t0 = ctl.bench.t0
+    t0 = ctl.bench.t0 = ctl.bench.next_sample = ctl.bench.last = 1000.0  # round: (t0 + 120) - t0 must be 120
     for t in range(0, 122, 2):
         ctl._bench_tick(t0 + t)
     ctl.loads[-1].returncode = 1  # the load died
