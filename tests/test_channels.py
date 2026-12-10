@@ -643,3 +643,137 @@ def test_keep_apart_across_different_settings(make_controller, hwmon):
     a = ctl._apart(chans[NCT2], 50)
     assert a["duty"] == 55 and a["from"] == chans[NCT1].label  # over it: 825 rpm, 60 rpm clear
     assert read(f"{hwmon['nct']}/pwm1") == str(round(51 * 2.55))  # the Fixed fan is never moved
+
+
+def test_skip_band_jumps_with_hysteresis(make_controller, hwmon):
+    """#41: 900-1050 rpm is 60-70 % on this fan (15 rpm per %); its middle is 65 %."""
+    ctl = make_controller(with_lc=False)
+    ch = ctl.channels()[NCT2]
+    with pytest.raises(ApiError):  # needs the duty -> rpm table
+        ctl.set_bands({"id": NCT2, "bands": [[900, 1050]]})
+    ctl.state["calibration"][NCT2] = {"table": [[100, 1500], [50, 750], [20, 300]]}
+    for bad in ([[900, 910]], [[900, 1050], [1000, 1200]], [[0, 100]], [[1, 2, 3]], "x"):
+        with pytest.raises(ApiError):
+            ctl.set_bands({"id": NCT2, "bands": bad})
+    assert ctl.set_bands({"id": NCT2, "bands": [[1050, 900]]}) == [[900, 1050]]
+    seen = [ctl._skip_band(ch, d)[0] for d in (55, 62, 66, 67, 64, 63, 75, 64)]
+    assert seen == [55, 59, 59, 71, 71, 59, 75, 71]  # below until 67 % (middle + 2), above until 63 %
+
+    ctl.set_bands({"id": NCT2, "bands": [[300, 400]]})  # 20-26 %: below it is under the 20 % floor
+    assert ctl._skip_band(ch, 21)[0] == 27
+    assert ctl.set_bands({"id": NCT2, "bands": []}) == [] and ctl._skip_band(ch, 21) == (21, None)
+
+
+def test_skip_band_on_a_curve(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.state["calibration"][NCT2] = {"table": [[100, 1500], [50, 750], [20, 300]]}
+    ctl.set_bands({"id": NCT2, "bands": [[900, 1050]]})
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[0, 62], [100, 62]]})
+    ch, cfg = ctl.channels()[NCT2], ctl.state["channels"][NCT2]
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(59 * 2.55))
+    w = ctl.why(ch, cfg)["text"]
+    assert "62 % is in the 900–1050 rpm band it skips, so it runs below it at 59 %" in w, w
+    assert ctl.snapshot()["channels"][[c["id"] for c in ctl.snapshot()["channels"]].index(NCT2)]["bands"] == [
+        {"rpm": [900, 1050], "duty": [60, 70]}
+    ]
+    ctl.source_value = lambda s: None  # no reading: 100 % wins over the band
+    ctl._run_curve(ch, cfg)
+    assert read(f"{hwmon['nct']}/pwm2") == "255"
+
+
+def test_skip_band_writes_a_small_step_out_of_the_band(make_controller, hwmon):
+    """The 2 % rule must not leave a fan sitting on a band's edge: 60 % is 900 rpm, inside."""
+    ctl = make_controller(with_lc=False)
+    ctl.state["calibration"][NCT2] = {"table": [[100, 1500], [50, 750], [20, 300]]}
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[0, 60], [100, 60]]})
+    ctl.set_bands({"id": NCT2, "bands": [[900, 1050]]})
+    ch, cfg = ctl.channels()[NCT2], ctl.state["channels"][NCT2]
+    ctl._run_curve(ch, cfg)
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(59 * 2.55))
+
+
+TABLE15 = [[100, 1500], [50, 750], [20, 300]]  # 15 rpm per %: 900-1050 rpm is 60-70 %
+
+
+def test_fixed_duty_in_a_band_runs_at_its_nearer_edge(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.state["calibration"][NCT2] = {"table": TABLE15}
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 68})
+    ctl.set_bands({"id": NCT2, "bands": [[900, 1050]]})  # applies to the Fixed fan at once
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(71 * 2.55))
+    ch, cfg = ctl.channels()[NCT2], ctl.state["channels"][NCT2]
+    assert "68 % is in the 900–1050 rpm band it skips, so it runs above it at 71 %" in ctl.why(ch, cfg)["text"]
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 62})
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(59 * 2.55))
+    assert ctl.state["channels"][NCT2]["duty"] == 62  # what you chose is kept
+
+
+def test_bands_that_touch_are_skipped_as_one(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.state["calibration"][NCT2] = {"table": TABLE15}
+    ctl.set_bands({"id": NCT2, "bands": [[900, 1050], [1060, 1200]]})  # 60-70 % and 71-80 %
+    ch = ctl.channels()[NCT2]
+    assert ctl._skip_band(ch, 65)[0] == 59  # below both: 70 + 1 % would be in the upper one
+    assert ctl._skip_band(ch, 71)[0] == 59  # still below: the middle of 60-80 % is 70 %, + 2
+    assert ctl._skip_band(ch, 72)[0] == 81  # above both, not into 71-80 %
+
+
+def test_band_drift_moves_the_edge_until_the_fan_reads_clear(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.state["calibration"][NCT2] = {"table": TABLE15}
+    ctl.set_bands({"id": NCT2, "bands": [[900, 1050]]})
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 62})  # runs at 59 %
+    ch = ctl.channels()[NCT2]
+    ctl.readings[NCT2] = {"rpm": 905}  # the fan has sped up since its calibration: 59 % is inside
+    ctl._check_band_drift(now=ctl.written_at[NCT2] + 2)  # too soon after the write: no judgement
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(59 * 2.55))
+    ctl._check_band_drift(now=ctl.written_at[NCT2] + 10)
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(58 * 2.55))
+    ctl.readings[NCT2] = {"rpm": 880}  # clear now: stays
+    ctl._check_band_drift(now=ctl.written_at[NCT2] + 10)
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(58 * 2.55))
+    assert ctl._skip_band(ch, 61)[0] == 58  # curves keep out of the wider band too
+
+    ctl.set_channel({"id": NCT2, "mode": "curve", "source": "cpu", "points": [[0, 62], [100, 62]]})
+    ctl.readings[NCT2] = {"rpm": 900}
+    ctl._check_band_drift(now=ctl.written_at[NCT2] + 10)
+    ctl._run_curve(ch, ctl.state["channels"][NCT2])
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(57 * 2.55))  # a 1 % step, written anyway
+
+
+def test_listen_holds_a_fan_then_gives_its_setting_back(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 40})
+    ch = ctl.channels()[NCT2]
+    assert ctl.listen({"id": NCT2, "duty": 5})["duty"] == 20  # never under the floor
+    assert ctl.listen({"id": NCT2, "duty": 66})["duty"] == 66
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(66 * 2.55))
+    assert "Finding speeds by ear: held at 66 %" in ctl.why(ch, ctl.state["channels"][NCT2])["text"]
+    with pytest.raises(ApiError):
+        ctl.calibrate({"id": NCT1})
+    ctl.listen({"id": NCT2, "stop": True})
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(40 * 2.55))
+    assert ctl.state["channels"][NCT2] == {"mode": "fixed", "duty": 40}  # nothing was saved
+    ctl.listen({"id": NCT2, "duty": 66})
+    ctl.listening[NCT2] = 0  # time's up: the loop gives it back
+    for cid, until in list(ctl.listening.items()):
+        if until <= 0:
+            ctl._end_listen(ctl.channels()[cid])
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(40 * 2.55))
+
+
+def test_band_drift_margin_moves_back_when_the_fan_slows_again(make_controller, hwmon):
+    ctl = make_controller(with_lc=False)
+    ctl.state["calibration"][NCT2] = {"table": TABLE15}
+    ctl.set_bands({"id": NCT2, "bands": [[900, 1050]]})
+    ctl.set_channel({"id": NCT2, "mode": "fixed", "duty": 62})  # 59 %
+    ctl.band_trim[NCT2] = {(900, 1050, "below"): 3}  # learned while the fan ran fast
+    ctl._apply(ch := ctl.channels()[NCT2], ctl.state["channels"][NCT2])
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(56 * 2.55))
+    ctl.readings[NCT2] = {"rpm": 840}  # cleaned: 56 % reads as calibrated; 57 % would be 855, clear
+    ctl._check_band_drift(now=ctl.written_at[NCT2] + 10)
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(57 * 2.55))
+    ctl.readings[NCT2] = {"rpm": 880}  # 58 % would read 895: within 10 rpm of the band, so it stays
+    ctl._check_band_drift(now=ctl.written_at[NCT2] + 10)
+    assert read(f"{hwmon['nct']}/pwm2") == str(round(57 * 2.55))
+    assert "so it runs below it at 57 %" in ctl.why(ch, ctl.state["channels"][NCT2])["text"]

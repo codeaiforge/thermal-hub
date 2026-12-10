@@ -8,6 +8,15 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- **Skip speeds**: per fan, up to 4 rpm bands it never sits in (some speeds make a case or
+  radiator hum), under the fan's calibration line. A curve or target whose duty falls in a band
+  runs just below it until the duty passes the band's middle, then just above it, with 2 % of
+  hysteresis; a Fixed duty runs at the band's nearer edge. Bands that touch are skipped as one.
+  If a fan reads inside a band anyway (its calibration has drifted), ThermalHub moves that edge
+  further out until it reads clear, and back in when the fan slows again (after a clean). **Find by ear** holds the fan at a speed you slide to, and
+  **Hums here** adds a band around it. Floors, the maximum and 100 % for a missing sensor or
+  overheating win. "Why this speed" says when a band was skipped. All of it works in the demo
+  too. New `POST /api/bands` and `POST /api/listen` (#41)
 - **Keep matched fans apart** (Settings → Quiet): identical fans a few rpm apart throb. With
   `keep_apart_rpm` set, a calibrated fan on a curve or target is raised just enough (at most 5 %,
   written even when under the usual 2 % step) to turn that many rpm away from every other

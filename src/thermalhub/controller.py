@@ -79,6 +79,11 @@ SOFTWARE = ("curve", "target")  # modes ThermalHub drives every pass
 # slew: most % per second). Velocity form, clamped, so it can't wind up.
 FEELS = {"gentle": (4.0, 0.02, 1.0), "normal": (8.0, 0.05, 2.0), "firm": (14.0, 0.1, 4.0)}
 TARGET_PANIC = 8  # °C over target: 100 % at once
+BAND_SETTLE = 8  # #41: s after a write before a fan's rpm is trusted against its bands
+BAND_MARGIN = 10  # #41: rpm a fan must stay clear of a band before a widened edge moves back in
+BAND_TRIM_MAX = 10  # #41: most % a band's edge is widened when the calibration has drifted
+LISTEN_SECONDS = 120  # #41: how long a fan stays at a by-ear duty after the last change
+BAND_HYST = 2  # #41: % past a band's middle before a fan crosses to its other side
 APART_MAX = 5  # #40: most % a fan is raised above its curve to keep it apart from its mates
 
 
@@ -135,6 +140,11 @@ class Controller:
         self.emas = {}
         self.src_values = {}
         self.sw_last = {}
+        self.band_trim = {}  # #41: {channel id: {(lo, hi, "below" | "above"): % learned from drift}}
+        self.fixed_band = {}  # #41: {channel id: info} for a Fixed duty moved out of a band
+        self.written_at = {}  # monotonic time of each channel's last duty write
+        self.listening = {}  # #41: {channel id: monotonic end} while a fan is held for finding speeds by ear
+        self.band_side = {}  # #41: {channel id: {(lo, hi): "below" | "above"}}
         self.sw_base = {}  # #40: the curve's / PI's own duty behind sw_last, before any keep-apart raise
         self.curve_t = {}  # per-channel smoothed temperature (curve "response")
         self.curve_ref = {}  # per-channel temperature of the last duty change (curve "hysteresis")
@@ -205,6 +215,7 @@ class Controller:
         st.setdefault("virtual", [])
         st.setdefault("game", {"enabled": False, "preset": None, "before": None})
         st.setdefault("calibration", {})
+        st.setdefault("bands", {})
         st.setdefault("health", {})
         st["signal"] = {**SIGNAL, **st.get("signal", {})}
         return migrate_v1(st)
@@ -415,6 +426,7 @@ class Controller:
 
     # ------------------------------------------------------------------ hardware writes (hold lock)
     def _fixed(self, ch, duty):
+        self.written_at[ch.id] = time.monotonic()
         if ch.backend in ("hwmon", "nvidia"):
             ch.set_fixed(duty, remember=self._remember)
         else:
@@ -427,10 +439,21 @@ class Controller:
         if self.alerts.pop(f"write:{ch.id}", None) or self.alerts.pop(f"reclaim:{ch.id}", None):
             self.rev += 1
         self.control[ch.id] = {"by": by, "since": round(time.time())}
-        for d in (self.sw_last, self.sw_base, self.curve_t, self.curve_ref, self.curve_why, self.step_at, self.pi):
+        for d in (
+            self.sw_last,
+            self.sw_base,
+            self.band_side,
+            self.fixed_band,
+            self.curve_t,
+            self.curve_ref,
+            self.curve_why,
+            self.step_at,
+            self.pi,
+        ):
             d.pop(ch.id, None)
         if mode == "fixed":
-            self._fixed(ch, cfg["duty"])
+            duty, self.fixed_band[ch.id] = self._fixed_duty(ch, cfg["duty"])
+            self._fixed(ch, duty)
         elif mode == "hardware":
             ch.set_hardware(cfg["points"])
         elif mode == "curve":
@@ -481,14 +504,21 @@ class Controller:
             why.update(eased=round(eased, 1), used=round(used, 1), curve=round(duty))
         target = int(round(min(int(ch.hw_max), max(self.floor(ch), duty))))
         stepped = int(round(self._step(ch, cfg, target, force or v is None)))
-        apart = self._write_sw(ch, stepped, force, v is not None)
-        self.curve_why[ch.id] = {**why, "target": target, "stepped": stepped, "apart": apart, "duty": self.sw_last[ch.id]}
+        out = self._write_sw(ch, stepped, force, v is not None)
+        self.curve_why[ch.id] = {**why, "target": target, "stepped": stepped, **out, "duty": self.sw_last[ch.id]}
 
     def _write_sw(self, ch, base, force, spread=True):
-        """Write a curve's or PI's duty, raised by #40's keep-apart when spread. Changes under 2 % are
-        skipped, but a change in the raise is always written: it is what keeps the fans apart."""
+        """Write a curve's or PI's duty, moved out of #41's skipped bands and raised by #40's
+        keep-apart when spread (not when a missing sensor or overheating asks for 100 %). Changes
+        under 2 % are skipped, but a change in the raise is always written: it keeps the fans apart.
+        Returns {"band", "apart", "want"} for "why this speed"."""
+        band = None
+        if spread:
+            base, band = self._skip_band(ch, base)
         apart = self._apart(ch, base) if spread else None
         duty, top = apart["duty"] if apart else base, int(ch.hw_max)
+        if apart and self._band_at(ch, duty):  # raised into a band: keep-apart gives way
+            apart, duty = None, base
         last, raised = self.sw_last.get(ch.id), self.sw_last.get(ch.id, 0) - self.sw_base.get(ch.id, 0)
         if (
             force
@@ -496,10 +526,208 @@ class Controller:
             or abs(duty - last) >= 2
             or (duty == top and last != top)
             or (duty != last and duty - base != raised)
+            or (duty != last and spread and self._band_at(ch, last))  # never left sitting in a band
         ):
             self._fixed(ch, duty)
             self.sw_last[ch.id], self.sw_base[ch.id] = duty, base
-        return apart
+        return {"band": band, "apart": apart, "want": duty}
+
+    def _band_duties(self, ch):
+        """#41: each skipped rpm band as (lo, hi, first duty, last duty) from the calibration table;
+        a band no duty reaches is left out."""
+        cal = self.state["calibration"].get(ch.id)
+        out = []
+        for lo, hi in self.state["bands"].get(ch.id, []) if cal else []:
+            inside = [d for d in range(int(ch.hw_max) + 1) if lo <= interpolate(cal["table"], d) <= hi]
+            if inside:
+                out.append((lo, hi, inside[0], inside[-1]))
+        return out
+
+    def _skip_ranges(self, ch):
+        """The duty ranges to keep out of: each band widened by what the drift check learned, and
+        bands that touch made one, since jumping below the upper would land in the lower."""
+        trim, out = self.band_trim.get(ch.id, {}), []
+        ranges = sorted(
+            (a - trim.get((lo, hi, "below"), 0), b + trim.get((lo, hi, "above"), 0), lo, hi)
+            for lo, hi, a, b in self._band_duties(ch)
+        )
+        for a, b, lo, hi in ranges:
+            if out and a <= out[-1][3] + 1:
+                out[-1] = (out[-1][0], max(hi, out[-1][1]), out[-1][2], max(b, out[-1][3]))
+            else:
+                out.append((lo, hi, a, b))
+        return out
+
+    def _band_at(self, ch, duty):
+        return next((b for b in self._skip_ranges(ch) if b[2] <= duty <= b[3]), None)
+
+    def _fixed_duty(self, ch, duty):
+        """#41: a Fixed duty inside a band runs at the band's nearer edge (the other if that one is
+        out of reach). Returns (duty, info or None)."""
+        floor, top = self.floor(ch), int(ch.hw_max)
+        for lo, hi, a, b in self._skip_ranges(ch):
+            if a <= duty <= b:
+                edges = ((a - 1, "below"), (b + 1, "above"))
+                sides = sorted((abs(duty - to), to, side) for to, side in edges if floor <= to <= top)
+                if sides:
+                    _, to, side = sides[0]
+                    return to, {"rpm": [lo, hi], "side": side, "from": duty, "duty": to}
+        return duty, None
+
+    def _check_band_drift(self, now=None):
+        """#41: a calibration drifts (dust, wear, a clean). A fan settled BAND_SETTLE s near a band but
+        reading inside it is moved 1 % further out on its side, up to BAND_TRIM_MAX %. A fan held at a
+        widened edge whose speed shows that 1 % closer would still be BAND_MARGIN rpm clear moves 1 %
+        back in, so the margin follows the fan both ways."""
+        now = time.monotonic() if now is None else now
+        chans = self.channels()
+        for cid in list(self.state["bands"]):
+            ch, cfg = chans.get(cid), self.state["channels"].get(cid) or {}
+            rpm = (self.readings.get(cid) or {}).get("rpm")
+            cal = self.state["calibration"].get(cid)
+            if ch is None or not rpm or not cal or cfg.get("mode") not in ("fixed", *SOFTWARE) or cid in self.calibrating:
+                continue
+            if self.dust_until or now - self.written_at.get(cid, now) < BAND_SETTLE or f"write:{cid}" in self.alerts:
+                continue
+            fixed = cfg["mode"] == "fixed"
+            duty = (self.fixed_band.get(cid) or {}).get("duty", cfg["duty"]) if fixed else self.sw_last.get(cid)
+            if duty is None:
+                continue
+            trim = self.band_trim.setdefault(cid, {})
+            change = None
+            for lo, hi, a, b in self._band_duties(ch):
+                if lo <= rpm <= hi:
+                    if a - BAND_TRIM_MAX - 1 <= duty <= b + BAND_TRIM_MAX + 1:
+                        key = (lo, hi, "below" if duty < (a + b) / 2 else "above")
+                        if trim.get(key, 0) < BAND_TRIM_MAX:
+                            change = (key, 1, f"{rpm} rpm at {duty} % is inside its {lo}-{hi} rpm band")
+                    break
+                table_rpm = interpolate(cal["table"], duty)
+                for side, edge, step, clear in (
+                    ("below", a - 1, 1, lambda r, lo=lo: r < lo - BAND_MARGIN),
+                    ("above", b + 1, -1, lambda r, hi=hi: r > hi + BAND_MARGIN),
+                ):
+                    t = trim.get((lo, hi, side), 0)
+                    if (
+                        t
+                        and table_rpm > 0
+                        and duty == edge - step * t
+                        and clear(interpolate(cal["table"], duty + step) * rpm / table_rpm)
+                    ):
+                        change = ((lo, hi, side), -1, f"{rpm} rpm at {duty} % leaves room by its {lo}-{hi} rpm band")
+                if change:
+                    break
+            if not change:
+                continue
+            key, by, why = change
+            trim[key] = trim.get(key, 0) + by
+            log.info("%s: %s: its %s edge is now %d %% past the calibrated one", cid, why, key[2], trim[key])
+            if fixed:
+                d, self.fixed_band[cid] = self._fixed_duty(ch, cfg["duty"])
+                self._fixed(ch, d)
+            else:
+                self.sw_last.pop(cid, None)  # the next pass writes the new edge, under 2 % or not
+            self.rev += 1
+
+    def listen(self, body):
+        """#41: {"id", "duty"} holds a fan at a duty for LISTEN_SECONDS (each call starts the time
+        again), to find by ear the speeds that make something hum; {"id", "stop": true} ends it.
+        Nothing is saved: the fan's own setting comes back."""
+        with self.lock:
+            ch = self.channels().get(body.get("id"))
+            if ch is None or ch.kind == "pump" or not ch.writable or "fixed" not in ch.modes:
+                raise ApiError("only a fan ThermalHub can set")
+            if body.get("stop"):
+                if ch.id in self.listening:
+                    self._end_listen(ch)
+                return {"listening": False}
+            if self.dust_until:
+                raise ApiError("a dust clear is running", 409)
+            if self.calibrating and ch.id not in self.listening:
+                raise ApiError("a calibration is running", 409)
+            try:
+                duty = int(round(float(body.get("duty"))))
+            except (TypeError, ValueError):
+                raise ApiError("duty must be a number") from None
+            duty = min(int(ch.hw_max), max(self.floor(ch), duty))
+            self.listening[ch.id] = time.monotonic() + LISTEN_SECONDS
+            self.calibrating[ch.id] = f"held at {duty} %"  # the loop, stall and health checks leave it alone
+            self._fixed(ch, duty)
+            self.rev += 1
+            return {"listening": True, "duty": duty, "seconds": LISTEN_SECONDS}
+
+    def _end_listen(self, ch):
+        self.listening.pop(ch.id, None)
+        self.calibrating.pop(ch.id, None)
+        cfg = self.state["channels"].get(ch.id) or self._default_for(ch) or {"mode": "auto"}
+        try:
+            self._apply(ch, self.validate(ch, cfg, strict=False), "back after finding speeds by ear")
+        except Exception as e:
+            log.error("%s: restore after listening failed: %s", ch.id, e)
+        self.rev += 1
+
+    def _skip_band(self, ch, duty):
+        """#41: a duty inside a skipped band runs just below it until the duty passes the band's
+        middle by BAND_HYST %, then just above it until it falls BAND_HYST % under the middle.
+        Floors and the fan's maximum win: a side out of reach is never used. Returns (duty, info)."""
+        sides = self.band_side.setdefault(ch.id, {})
+        floor, top, info = self.floor(ch), int(ch.hw_max), None
+        for lo, hi, a, b in self._skip_ranges(ch):
+            if duty < a or duty > b:
+                sides[(lo, hi)] = "below" if duty < a else "above"
+                continue
+            mid, side = (a + b) / 2, sides.get((lo, hi))
+            if side is None:
+                side = "below" if duty < mid else "above"
+            elif side == "below" and duty >= mid + BAND_HYST:
+                side = "above"
+            elif side == "above" and duty <= mid - BAND_HYST:
+                side = "below"
+            if (side == "below" and a - 1 < floor) or (side == "above" and b + 1 > top):
+                side = "above" if side == "below" else "below"
+            to = a - 1 if side == "below" else b + 1
+            if not floor <= to <= top:
+                continue  # the band covers every speed this fan may run at: leave it
+            sides[(lo, hi)] = side
+            info = {"rpm": [lo, hi], "side": side, "from": duty, "duty": to}
+            duty = to
+        return duty, info
+
+    def set_bands(self, body):
+        """#41: {"id", "bands": [[lo, hi], ...]} rpm ranges a fan on a curve or target never sits in
+        (some speeds make a case or radiator resonate). Needs a calibration; [] removes them."""
+        with self.lock:
+            ch = self.channels().get(body.get("id"))
+            if ch is None or ch.kind == "pump":
+                raise ApiError("bands are for fans")
+            bands = body.get("bands")
+            if not isinstance(bands, list) or len(bands) > 4:
+                raise ApiError("bands must be a list of up to 4 [from, to] rpm ranges")
+            clean = []
+            for b in bands:
+                try:
+                    lo, hi = sorted(int(round(float(x))) for x in b)
+                except (TypeError, ValueError):
+                    raise ApiError("a band is [from, to] in rpm") from None
+                if not 0 < lo < hi <= 20000 or hi - lo < 20:
+                    raise ApiError("a band is 20 rpm wide or more, from 1 to 20000 rpm")
+                clean.append([lo, hi])
+            clean.sort()
+            if any(clean[i][0] <= clean[i - 1][1] for i in range(1, len(clean))):
+                raise ApiError("bands must not overlap")
+            if clean and ch.id not in self.state["calibration"]:
+                raise ApiError(f"calibrate {ch.label} first: ThermalHub needs to know which duty gives which rpm")
+            if clean:
+                self.state["bands"][ch.id] = clean
+            else:
+                self.state["bands"].pop(ch.id, None)
+            self.band_side.pop(ch.id, None)
+            self.band_trim.pop(ch.id, None)
+            if (self.state["channels"].get(ch.id) or {}).get("mode") == "fixed" and ch.id not in self.calibrating:
+                self._apply(ch, self.state["channels"][ch.id], self.control.get(ch.id, {}).get("by", "set by hand"))
+            self.save()
+            self.rev += 1
+            return clean
 
     def _driven(self, ch):
         """Other fans whose duty ThermalHub sets (Fixed, Curve or Target), so it knows their speed."""
@@ -529,7 +757,7 @@ class Controller:
                 continue
             cfg = self.state["channels"][c.id]
             if cfg["mode"] == "fixed":
-                taken.append((rpm(c, cfg["duty"]), c))
+                taken.append((rpm(c, (self.fixed_band.get(c.id) or {}).get("duty", cfg["duty"])), c))
             elif c.id in self.sw_base:
                 moving[c] = self.sw_base[c.id]
         for c in sorted(moving, key=lambda c: (rpm(c, moving[c]), c.id)):
@@ -593,12 +821,12 @@ class Controller:
                 u = u0 + max(-slew * dt, min(slew * dt, du))
         u = min(top, max(floor, u))
         self.pi[ch.id] = (u, e, now)
-        apart = self._write_sw(ch, int(round(u)), force, e is not None)
+        out = self._write_sw(ch, int(round(u)), force, e is not None)
         self.curve_why[ch.id] = {
             "source": cfg["source"],
             "temp": None if v is None else round(v, 1),
             "base": int(round(u)),
-            "apart": apart,
+            **out,
             "duty": self.sw_last[ch.id],
         }
 
@@ -654,7 +882,10 @@ class Controller:
         """Who controls the channel and, on a curve, how it got its duty: for the dashboard and /api/state."""
         mode = (cfg or {}).get("mode")
         out = {"mode": mode, **self.control.get(ch.id, {})}
-        if ch.id in self.calibrating:
+        if ch.id in self.listening:
+            left = max(0, round(self.listening[ch.id] - time.monotonic()))
+            text = f"Finding speeds by ear: {self.calibrating[ch.id]}, back to its setting in {left} s"
+        elif ch.id in self.calibrating:
             text = "Calibrating: ThermalHub is stepping the fan through its speeds"
         elif self.dust_until and ch in self.dust_chans:
             text = f"Dust clear: 100 % for {self._dust_left()} s more, then back to its setting"
@@ -670,7 +901,7 @@ class Controller:
         elif mode == "hardware":
             text = "The cooler runs its own curve on liquid temperature, even without ThermalHub"
         elif mode == "fixed":
-            text = f"ThermalHub holds it at {cfg['duty']} %"
+            text = f"ThermalHub holds it at {cfg['duty']} %" + self._apart_why(ch, {"band": self.fixed_band.get(ch.id)})
         elif mode == "target":
             w = self.curve_why.get(ch.id) or {}
             name, f = self._src_label(cfg["source"]), "+.1f" if self._is_delta(cfg["source"]) else ".1f"
@@ -708,22 +939,25 @@ class Controller:
                         up = w["target"] > stepped
                         rate = cfg["step_up" if up else "step_down"]
                         text += f"; {'rising' if up else 'falling'} to it at {rate:g} % a second, now {stepped} %"
-                    a = w.get("apart")
                     text += self._apart_why(ch, w)
-                    if w["duty"] != (a["duty"] if a else stepped):
+                    if w["duty"] != w.get("want", stepped):
                         text += f"; kept at {w['duty']} % (changes under 2 % are skipped)"
-        if out.get("by"):
+        if out.get("by") and ch.id not in self.listening:
             text += f" · {out['by']}, {time.strftime('%H:%M', time.localtime(out['since']))}"
         out["text"] = text
         return out
 
     def _apart_why(self, ch, w):
+        """#41's skipped band and #40's keep-apart raise, for "why this speed"."""
+        out, k = "", w.get("band")
+        if k:
+            out = f"; {k['from']} % is in the {k['rpm'][0]}–{k['rpm'][1]} rpm band it skips, so it runs {k['side']} it at {k['duty']} %"
         a = w.get("apart")
         if a:
-            return f"; raised to {a['duty']} % to turn {a['gap']} rpm away from {a['from']}, so they don't beat"
-        if self.cfg.get("keep_apart_rpm") and ch.id not in self.state["calibration"] and self._driven(ch):
-            return "; not kept apart from the other fans until it is calibrated"
-        return ""
+            return out + f"; raised to {a['duty']} % to turn {a['gap']} rpm away from {a['from']}, so they don't beat"
+        if "source" in w and self.cfg.get("keep_apart_rpm") and ch.id not in self.state["calibration"] and self._driven(ch):
+            return out + "; not kept apart from the other fans until it is calibrated"
+        return out
 
     def _default_for(self, ch):
         if ch.backend == "liquidctl" and "hardware" in ch.modes:
@@ -1537,7 +1771,9 @@ class Controller:
                 d = ch.describe()
                 d["floor"] = self.floor(ch)
                 d["calibration"] = self.state["calibration"].get(ch.id)
+                d["bands"] = [{"rpm": [lo, hi], "duty": [a, b]} for lo, hi, a, b in self._band_duties(ch)]
                 d["calibrating"] = self.calibrating.get(ch.id)
+                d["listening"] = ch.id in self.listening
                 d["setting"] = (
                     self.state["channels"].get(ch.id)
                     or self._default_for(ch)
@@ -1710,6 +1946,7 @@ class Controller:
                     log.error("%s: restore after calibration failed: %s", ch.id, e)
                 if not error:
                     self.health.seed(ch.id, table, time.time())
+                    self.band_trim.pop(ch.id, None)  # a fresh table: drift learned so far no longer applies
                     self.state["calibration"][ch.id] = {
                         "table": table,
                         "stops_at": stop,
@@ -1975,6 +2212,13 @@ class Controller:
                 self._refresh_sources()
                 if self.dust_until and time.monotonic() >= self.dust_until:
                     self._dust_end()
+                for cid, until in list(self.listening.items()):
+                    if time.monotonic() >= until:
+                        if cid in self.channels():
+                            self._end_listen(self.channels()[cid])
+                        else:
+                            self.listening.pop(cid, None)
+                            self.calibrating.pop(cid, None)
                 for ch in self.channels().values():
                     cfg = self.state["channels"].get(ch.id)
                     if self.dust_until and ch in self.dust_chans:
@@ -1983,6 +2227,7 @@ class Controller:
                         self._drive(ch, cfg)
                 self._feed_watchdog()
                 self._check_stalls()
+                self._check_band_drift()
                 self._check_health()
                 self._record()
                 self._check_game()

@@ -184,6 +184,8 @@ def make_handler(ctl, cfg):
                         "/api/presets/apply": ctl.apply_preset,
                         "/api/schedule": ctl.set_schedule,
                         "/api/calibrate": ctl.calibrate,
+                        "/api/bands": ctl.set_bands,
+                        "/api/listen": ctl.listen,
                         "/api/dustclear": ctl.dust_clear,
                         "/api/virtual": ctl.set_virtual,
                         "/api/game": ctl.set_game,

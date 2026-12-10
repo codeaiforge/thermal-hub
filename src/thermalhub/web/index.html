@@ -324,6 +324,7 @@ const DEFAULT_CURVES = {
 const demo = (() => {
   const KR = "nzxt-kraken-2023", MB = "nct6798.nct6798.656";
   const st = {
+    cal: {}, bands: {}, listen: {},  // #41 in the demo: calibrated fans, their skipped bands, fans held by ear
     rev: 1, t0: Date.now(),
     settings: {
       channels: {
@@ -387,17 +388,31 @@ const demo = (() => {
       else duty = c.kind === "gpu" ? (gpu > 50 ? 35 + (gpu - 50) * 2 : 0) : 35 + Math.max(0, cpu - 45);
       duty = c.modes.includes("auto") && set?.mode === "auto" ? duty : Math.max(c.floor, duty);
       if (c.writable === false) duty = 0;
-      const rpm = c.kind === "gpu" ? Math.round(duty * 30) : Math.round(duty * c.rpmK);
+      const k = c.kind === "gpu" ? 30 : c.rpmK;
+      const calibration = st.cal[c.id] ? { table: [100, 90, 80, 70, 60, 50, 40, 30, 20].filter(d => d >= c.floor).map(d => [d, Math.round(d * k)]), stops_at: null, starts_at: null } : null;
+      const bands = calibration ? (st.bands[c.id] || []).map(r => ({ rpm: r, duty: [Math.ceil(r[0] / k), Math.floor(r[1] / k)] })) : [];
+      const held = st.listen[c.id]?.until > Date.now() ? st.listen[c.id] : null;
+      let skip = "";
+      if (held) duty = held.duty;
+      else if (["fixed", "curve", "target"].includes(set?.mode)) for (const b of bands) if (duty >= b.duty[0] && duty <= b.duty[1]) {
+        const to = b.duty[0] - 1 >= c.floor ? b.duty[0] - 1 : b.duty[1] + 1;
+        skip = `; ${Math.round(duty)} % is in the ${b.rpm[0]}–${b.rpm[1]} rpm band it skips, so it runs ${to < duty ? "below" : "above"} it at ${to} %`;
+        duty = to;
+      }
+      const rpm = Math.round(duty * k);
       const t = set?.mode === "curve" ? srcValue(set.source, k => src[k]) : null;
       const why = { text: set?.mode === "fixed" ? `ThermalHub holds it at ${set.duty} %`
         : set?.mode === "curve" ? (t == null ? "The sensor has no reading, so it runs at 100 %" : `${srcShort(set.source) || "The sensor"} is ${t.toFixed(1)} °C → ${Math.round(duty)} % on the curve`)
         : set?.mode === "target" ? `${srcShort(set.source) || "The coolant"} is ${(+src[set.source] || 34).toFixed(1)} °C, target ${(+set.target).toFixed(1)} °C (${set.feel}) → ${Math.round(duty)} %`
         : set?.mode === "hardware" ? "The cooler runs its own curve on liquid temperature, even without ThermalHub"
         : c.kind === "gpu" ? "The GPU driver controls it" : "The BIOS controls it" };
+      if (held) why.text = `Finding speeds by ear: held at ${held.duty} %, back to its setting in ${Math.round((held.until - Date.now()) / 1000)} s`;
+      else why.text += skip;
       const health = c.kind === "gpu" && !duty ? null : c.kind === "pump" ? { status: "ok", text: `${rpm} rpm at ${Math.round(duty)} % duty, baseline ${rpm} rpm (as when it was new). Coolant at idle 30 °C, baseline 30 °C.` }
         : c.id.endsWith("pwm2") ? { status: "drift", text: `${rpm} rpm at ${Math.round(duty)} % duty, baseline ${Math.round(rpm * 1.2)} rpm (17% slower).` }
         : { status: "learning", text: "Learning what's normal: 12 of 40 minutes at a steady speed." };
-      return { ...c, why, health, writable: c.writable !== false, note: c.note || null, setting: set, duty: Math.round(duty), rpm: c.kind === "gpu" && !duty ? 0 : rpm };
+      return { ...c, why, health, writable: c.writable !== false, note: c.note || null, setting: set, duty: Math.round(duty), rpm: c.kind === "gpu" && !duty ? 0 : rpm,
+        calibration, calibrating: held ? `held at ${held.duty} %` : null, listening: !!held, bands };
     });
     const pump = channels[0], fan = channels[1];
     return {
@@ -460,6 +475,9 @@ const demo = (() => {
     else if (path === "/api/signal") { if (!body.test) Object.assign(st.signal, body); }
     else if (path === "/api/virtual") { st.virtual = body.sensors.map((v, i) => ({ ...v, id: v.id || `virt:${i + 1}${Date.now() % 1000}` })); st.rev++; return { ok: true, result: st.virtual }; }
     else if (path === "/api/game") st.game = { ...st.game, ...body };
+    else if (path === "/api/calibrate") st.cal[body.id] = true;
+    else if (path === "/api/bands") st.bands[body.id] = body.bands.map(r => [...r].sort((a, b) => a - b));
+    else if (path === "/api/listen") { const c = CH.find(c => c.id === body.id); if (body.stop) delete st.listen[body.id]; else st.listen[body.id] = { duty: Math.max(c.floor, Math.min(100, Math.round(body.duty))), until: Date.now() + 120000 }; st.rev++; }
     else if (path === "/api/dustclear") st.dustUntil = body.cancel ? 0 : Date.now() + 60000;
     else if (path === "/api/openrgb") { const { device, ...cfg } = body; st.settings.openrgb[device] = cfg; st.orgbActive[device] = body.mode === "temperature" ? "Direct" : body.mode; }
     else if (path === "/api/lighting/sync") { st.rev++; return { ok: true, result: { devices: 3, errors: [] } }; }
@@ -887,13 +905,14 @@ function channelEditor(ch, rerender) {
     apply("/api/channel", body, `${ch.label}: ${MODE_LABEL[e.mode].toLowerCase()}`, ev.target);
   } }, "Apply");
   box.append(el("div", { class: "actions" }, el("span", { class: "note" }, ch.note ? ch.note : `${MODE_NOTE[e.mode]}${e.mode !== "auto" ? ` Min ${ch.floor}%.` : ""}`), btn));
-  if (ch.kind !== "pump" && ch.writable && ch.rpm != null && !DEMO) box.append(calibration(ch));
+  if (ch.kind !== "pump" && ch.writable && ch.rpm != null) box.append(calibration(ch));
   return box;
 }
 
 function calibration(ch) {
   const cal = ch.calibration, err = S.calibration_error?.id === ch.id ? S.calibration_error.error : null;
-  const text = ch.calibrating ? `Calibrating: ${ch.calibrating}…`
+  const text = ch.listening ? ch.why?.text || "Finding speeds by ear"
+    : ch.calibrating ? `Calibrating: ${ch.calibrating}…`
     : err ? `Calibration ${err}.`
     : cal ? `Calibrated: ${cal.table[0][1]} rpm at ${cal.table[0][0]} %; ${cal.stops_at != null ? `stops at ${cal.stops_at} %, restarts at ${cal.starts_at ?? "?"} %` : `still turns at ${cal.table.at(-1)[0]} %`}.`
     : "Calibrate measures where this fan stops and restarts (a minute or two; other fans are not affected).";
@@ -901,7 +920,47 @@ function calibration(ch) {
     ch.calibrating ? null : el("button", { class: "btn sm", onclick: async ev => {
       ev.target.disabled = true;
       try { await api("/api/calibrate", "POST", { id: ch.id }); toast(`${ch.label}: calibrating`); await poll(true); } catch (e) { toast(e.message, true); ev.target.disabled = false; }
-    } }, cal ? "Recalibrate" : "Calibrate"));
+    } }, cal ? "Recalibrate" : "Calibrate"), cal ? bandsRow(ch) : null);
+}
+const bandDraft = {};  // #41: unsaved "skip speeds" text per fan, kept while the cards redraw
+const parseBands = t => t.split(",").map(x => x.trim()).filter(Boolean).map(x => x.split(/\s*[-–]\s*/).map(Number));
+function addHum(text, rpm) {  // a hum heard at rpm: a 100 rpm band around it, merged with any it touches
+  const bands = [...parseBands(text).filter(b => b.length === 2 && b.every(Number.isFinite)), [Math.max(1, Math.round((rpm - 50) / 10) * 10), Math.round((rpm + 50) / 10) * 10]]
+    .map(b => b.sort((x, y) => x - y)).sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const b of bands) { const l = out.at(-1); if (l && b[0] <= l[1]) l[1] = Math.max(l[1], b[1]); else out.push(b); }
+  return out.map(b => b.join("-")).join(", ");
+}
+function bandsRow(ch) {  // #41: rpm ranges a fan never sits in
+  const saved = (ch.bands || []).map(b => b.rpm.join("-")).join(", ");
+  const inp = el("input", { type: "text", "aria-label": `${ch.label}: speeds to skip`, placeholder: "e.g. 900-1050", style: "max-width:13em",
+    value: bandDraft[ch.id] ?? saved, oninput: ev => { bandDraft[ch.id] = ev.target.value; } });
+  const save = el("button", { class: "btn sm", onclick: ev => {
+    delete bandDraft[ch.id];
+    apply("/api/bands", { id: ch.id, bands: parseBands(inp.value) }, `${ch.label}: speeds to skip saved`, ev.target);
+  } }, "Save");
+  const listen = body => api("/api/listen", "POST", { id: ch.id, ...body }).then(() => poll(true)).catch(e => toast(e.message, true));
+  let ear;
+  if (ch.listening) {
+    const held = +(/(\d+) %/.exec(ch.why?.text || "")?.[1] ?? ch.duty);
+    const num = el("span", { class: "num" }, held + " %");
+    ear = el("div", { class: "row", style: "flex-basis:100%;flex-wrap:wrap" }, el("label", {}, "Fan speed"),
+      el("input", { type: "range", min: ch.floor, max: 100, value: held, "aria-label": `${ch.label}: speed while listening`,
+        oninput: ev => { num.textContent = ev.target.value + " %"; }, onchange: ev => listen({ duty: +ev.target.value }) }), num,
+      el("button", { class: "btn sm", onclick: () => {
+        const rpm = S.channels.find(c => c.id === ch.id)?.rpm;
+        if (!rpm) return toast("No speed reading yet", true);
+        bandDraft[ch.id] = inp.value = addHum(inp.value, rpm); toast(`Marked ${rpm} rpm: press Save to keep it`);
+      } }, "Hums here"),
+      el("button", { class: "btn sm", onclick: () => listen({ stop: true }) }, "Done"),
+      el("p", { class: "hint", style: "flex-basis:100%" }, "Move the slider slowly and listen. Where something hums, press Hums here: a band around that speed is added above. Nothing is saved until you press Save; the fan goes back to its setting when you press Done, or 2 minutes after the last change."));
+  } else if (!ch.calibrating) {
+    ear = el("button", { class: "btn sm", onclick: () => listen({ duty: Math.round(ch.duty ?? 50) }) }, "Find by ear");
+  }
+  const now = (ch.bands || []).map(b => `${b.rpm[0]}–${b.rpm[1]} rpm is ${b.duty[0]}–${b.duty[1]} %`).join("; ");
+  return el("div", { class: "row", style: "flex-basis:100%;flex-wrap:wrap" }, el("label", {}, "Skip speeds"), inp, save, ch.listening ? null : ear,
+    el("p", { class: "hint", style: "flex-basis:100%" }, now ? `${now}. The fan runs just below or above instead.`
+      : "Speeds (rpm) that make the case or radiator hum; the fan jumps over them. Not sure which? Find by ear."), ch.listening ? ear : null);
 }
 
 function readout(ch) {
