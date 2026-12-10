@@ -98,6 +98,289 @@
                     "dust_left": {
                       "type": "integer"
                     },
+                    "benchmark": {
+                      "type": "object",
+                      "properties": {
+                        "stress_ng": {
+                          "type": "boolean"
+                        },
+                        "cpu_limit": {
+                          "type": "integer"
+                        },
+                        "running": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "phase": {
+                              "enum": [
+                                "settle",
+                                "load"
+                              ]
+                            },
+                            "elapsed": {
+                              "type": "integer"
+                            },
+                            "left": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "text": {
+                              "type": "string"
+                            },
+                            "samples": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "integer"
+                              },
+                              "load": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "stress-ng matrixprod",
+                                      "built-in",
+                                      "stress-ng matrixprod, half the cores",
+                                      "built-in, half the cores"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "duration": {
+                                "type": "integer"
+                              },
+                              "fan_duty": {
+                                "type": "integer"
+                              },
+                              "pump_duty": {
+                                "type": "integer"
+                              },
+                              "coolant_source": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "air_source": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "idle": {
+                                "type": "object",
+                                "properties": {
+                                  "cpu": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
+                                  "coolant": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
+                                  "air": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                }
+                              },
+                              "loaded": {
+                                "type": "object",
+                                "properties": {
+                                  "cpu": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
+                                  "coolant": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
+                                  "air": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                }
+                              },
+                              "cpu_over_coolant": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "coolant_over_air": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "cpu_over_air": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "coolant_rise": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "cpu_rise": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "coolant_63_s": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "note": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "aborted": {
+                                "type": "string"
+                              },
+                              "compare": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "first": {
+                                    "type": "object",
+                                    "properties": {
+                                      "at": {
+                                        "type": "integer"
+                                      },
+                                      "cpu": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "coolant": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "cpu_over_coolant": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "coolant_over_air": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "cpu_over_air": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "previous": {
+                                    "type": "object",
+                                    "properties": {
+                                      "at": {
+                                        "type": "integer"
+                                      },
+                                      "cpu": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "coolant": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "cpu_over_coolant": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "coolant_over_air": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "cpu_over_air": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "samples": {
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
                     "game": {
                       "type": "object",
                       "properties": {
@@ -2807,6 +3090,96 @@
                 "properties": {
                   "cancel": {
                     "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/benchmark": {
+      "post": {
+        "description": "Cooling benchmark: `{\"minutes\": 2-30 (10), \"fan_duty\": 20-100 (50), \"pump_duty\": 20-100 (80), \"air\": <sensor id: room or case air, not a CPU, VRM or chipset sensor> | null, \"cpu_limit\": 70-105 (5 °C under the CPU sensor's critical temperature, or 90), \"half\": false}` starts one; `{\"cancel\": true}` stops it; `{\"delete\": <at>}` forgets a run. Every fan and pump ThermalHub can set (not GPU fans) is held at its duty (at least its floor); after at least 2 minutes at idle, once the coolant (or, without a cooler, the CPU) holds steady (the last minute's median within 0.3 °C of the minute before, 1.5 °C for the CPU) and the CPU is under 20 % busy (at most 10 minutes; 409 if the PC stays busy), a fixed CPU load runs for `minutes`: `stress-ng --cpu 0 --cpu-method matrixprod` when installed, else a built-in one (`compare` only uses runs on the same `load`), in its own process group at nice 10; `half` runs one worker on each of half the CPU's cores (less heat, though not half, for a CPU the cooling can't hold at full load; `load` then ends in `, half the cores`). Then each channel goes back to its setting. It stops early, keeping the run marked `aborted`, when the CPU stays at `cpu_limit` or more for 15 s or reaches 5 °C over it, a sensor or the pump stops, a fan stalls, a game starts or it runs too long; settings, presets, calibration, dust clear and Find by ear are refused meanwhile and schedules wait. `/api/state` `benchmark` has `stress_ng` (installed or not), `cpu_limit` (the default), `running` (`phase` `settle` or `load`, `elapsed`, `left`, `text`, the last `samples` `[s, cpu, coolant, air, cpu %]` every 10 s) and `runs` (the last 20: the settings, `load` used, `idle` and `loaded` temperatures (the median over the last minute of each phase), `cpu_over_coolant`, `coolant_over_air`, `cpu_over_air`, `coolant_rise`, `cpu_rise`, `coolant_63_s` (seconds to 63 % of the coolant's rise), `note`, `aborted`, and `compare` with the `first` and `previous` run made the same way: how many °C warmer each measure is now; `samples` only for the latest)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "result": {}
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 30
+                  },
+                  "fan_duty": {
+                    "type": "integer",
+                    "minimum": 20,
+                    "maximum": 100
+                  },
+                  "pump_duty": {
+                    "type": "integer",
+                    "minimum": 20,
+                    "maximum": 100
+                  },
+                  "air": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "cpu_limit": {
+                    "type": "integer",
+                    "minimum": 70,
+                    "maximum": 105
+                  },
+                  "half": {
+                    "type": "boolean"
+                  },
+                  "cancel": {
+                    "type": "boolean"
+                  },
+                  "delete": {
+                    "type": "integer"
                   }
                 }
               }

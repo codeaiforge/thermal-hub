@@ -45,6 +45,17 @@ All notable changes to ThermalHub are documented here. The format follows
   become `<name N>` (the same everywhere), and `REDACTED.txt` counts what was. The bug report
   form asks for it (#46)
 
+- **Cooling benchmark** (a card under Presets, `POST /api/benchmark`): every fan and pump held at
+  a fixed duty, at least 2 minutes at idle until the coolant (or the CPU) holds steady, then a
+  fixed CPU load for 2–30 minutes, then each back to its setting. It keeps idle and loaded
+  temperatures, CPU over coolant (paste and mount), coolant over air (radiator and dust), the
+  coolant's time to 63 % of its rise and a 10 s chart, and compares each run with the first and
+  the previous one made the same way. The load is `stress-ng --cpu 0 --cpu-method matrixprod`
+  when installed (now a recommended package), else a built-in one (runs on different loads aren't compared), in its own process
+  group at nice 10 (or on half the CPU's cores, for a CPU the cooling can't hold at full load) with its own time limit. It stops early when the CPU stays at the limit (5 °C under its sensor's critical temperature, or 90 °C) for 15 s or reaches the critical temperature,
+  a sensor or the pump stops, a fan stalls, a game starts or ThermalHub stops; settings, presets,
+  calibration and dust clear wait, and so do schedules (#43)
+
 ### Deprecated
 
 - `POST /api/speed`, nzxt-bridge's call: it answers with a `Deprecation` header, isn't served

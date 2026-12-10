@@ -57,6 +57,11 @@ with temperature, and hands every fan back to the BIOS when it stops, including 
 - **Dashboard.** Installable web app (PWA) for desktop and phone with live temperatures and
   history in °C or °F, a system panel (per-core CPU load, memory, network, disk, all sensors),
   presets, a one-click dust clear (every fan at 100 % for 60 s) and a demo mode.
+- **Cooling benchmark.** The same test each time (fixed fan and pump speeds, idle, then a fixed CPU
+  load), kept and compared with earlier runs: CPU over coolant shows the paste and mount, coolant
+  over air the radiator and dust. Uses `stress-ng` when installed (recommended by the packages; on
+  Arch, `pacman -S stress-ng`), else a built-in load; runs
+  are only compared with runs on the same load.
 - **History.** The service keeps 24 h of temperatures, speeds and duties: the chart shows 10 min,
   1 h or 24 h, **CSV** downloads it, and `/metrics` serves it to Prometheus.
 - **Home Assistant.** With an MQTT broker set under **Settings**, ThermalHub shows up in Home

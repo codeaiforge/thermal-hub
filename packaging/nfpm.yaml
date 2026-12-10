@@ -93,6 +93,7 @@ overrides:
     recommends:
       - lm-sensors
       - qrencode
+      - stress-ng  # the cooling benchmark's load (#43): the same work on any Python; a built-in one without it
   rpm:
     depends:
       - python3 >= 3.10
@@ -102,6 +103,7 @@ overrides:
     recommends:
       - lm_sensors
       - qrencode
+      - stress-ng
   archlinux:
     depends:
       - python

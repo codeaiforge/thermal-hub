@@ -213,6 +213,7 @@ def make_handler(ctl, cfg):
                         "/api/bands": ctl.set_bands,
                         "/api/listen": ctl.listen,
                         "/api/dustclear": ctl.dust_clear,
+                        "/api/benchmark": ctl.benchmark,
                         "/api/virtual": ctl.set_virtual,
                         "/api/game": ctl.set_game,
                         "/api/game/hook": ctl.game_hook_call,

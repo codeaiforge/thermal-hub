@@ -191,6 +191,14 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
   .kpi .val{font-size:24px}
   .grid{grid-template-columns:1fr}
 }
+.benchform{flex-wrap:wrap;align-items:flex-end;gap:10px}
+.benchf{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.benchf input{width:5.5em}
+.benchsvg{width:100%;height:70px;margin:8px 0;background:var(--panel2);border-radius:6px}
+.benchtab{width:100%;border-collapse:collapse;margin:6px 0;font-size:13px}
+.benchtab td,.benchtab th{padding:3px 6px;text-align:left;border-bottom:1px solid var(--line)}
+.benchlast h3{font-size:13px;margin:12px 0 4px}
+.benchkeys{display:flex;flex-direction:column;gap:4px;margin:6px 0}
 </style>
 </head>
 <body>
@@ -232,6 +240,11 @@ code{background:var(--panel2);padding:1px 5px;border-radius:5px;font-size:12px}
       <div class="presets" id="presetList"></div>
       <div id="schedule"></div>
       <div id="dust"></div>
+    </div>
+    <div class="card" id="benchCard">
+      <h2>Cooling benchmark</h2>
+      <p class="desc">The same test each time: fans and pump at fixed speeds, the PC settles at idle, then a fixed CPU load. Run it now and again after a few months, or before and after a clean or a repaste, to see whether the cooling got worse.</p>
+      <div id="bench"></div>
     </div>
     <div class="card">
       <h2>Devices</h2>
@@ -364,6 +377,25 @@ const demo = (() => {
     { name: "Off", per_led: false, mode_colors: false, colors_min: 0, colors_max: 0, has_speed: false },
   ];
   const demoCpu = s => 52 + 14 * Math.sin(s / 23) + 4 * Math.sin(s / 3.1);
+  st.runs = [];
+  function demoRun(b) {  // a plausible result: each run a little warmer than the one before
+    const n = st.runs.filter(r => !r.aborted).length, cpu = 74 + n * 0.8, cool = 36 + n * 0.2;
+    const same = st.runs.filter(r => !r.aborted && r.fan_duty === b.p.fan_duty && r.pump_duty === b.p.pump_duty && r.duration === b.p.minutes * 60);
+    const cmp = o => ({ at: o.at, cpu: +(cpu - o.loaded.cpu).toFixed(1), coolant: +(cool - o.loaded.coolant).toFixed(1), cpu_over_coolant: +((cpu - cool) - o.cpu_over_coolant).toFixed(1), coolant_over_air: null, cpu_over_air: null });
+    return { at: Math.round(Date.now() / 1000), load: "built-in", duration: b.p.minutes * 60, fan_duty: b.p.fan_duty, pump_duty: b.p.pump_duty,
+      coolant_source: "liquid:nzxt-kraken-2023", air_source: null, idle: { cpu: 41.0, coolant: 31.5, air: null }, loaded: { cpu, coolant: cool, air: null },
+      cpu_over_coolant: +(cpu - cool).toFixed(1), coolant_over_air: null, cpu_over_air: null, coolant_rise: +(cool - 31.5).toFixed(1), cpu_rise: +(cpu - 41).toFixed(1),
+      coolant_63_s: 210, note: null, compare: same.length ? { first: cmp(same[0]), previous: cmp(same[same.length - 1]) } : null };
+  }
+  function demoBench() {
+    const b = st.bench, base = { stress_ng: false, cpu_limit: 95, runs: st.runs, running: null };
+    if (!b) return base;
+    const t = (Date.now() - b.t0) / 1000;
+    if (t >= 24) { st.runs.push(demoRun(b)); st.bench = null; return { ...base, runs: st.runs }; }
+    const samples = Array.from({ length: Math.floor(t) }, (_, i) => [i * 10, i < 8 ? 41 : 74 - 30 * Math.exp(-(i - 8) / 2), i < 8 ? 31.5 : 31.5 + 4.5 * (1 - Math.exp(-(i - 8) / 6)), null, i < 8 ? 3 : 100]);
+    return { ...base, running: t < 8 ? { phase: "settle", elapsed: Math.round(t * 15), left: null, text: `Letting the PC settle at idle: ${Math.round(t * 15)} s (at least 120 s, at most 600 s)`, samples }
+      : { phase: "load", elapsed: Math.round(t * 15), left: Math.round((24 - t) * b.p.minutes * 60 / 16), text: `Under load (built-in): ${Math.round((24 - t) * b.p.minutes * 60 / 16)} s left`, samples } };
+  }
   const demoLiquid = s => 33 + 3 * Math.sin(s / 60);
   function demoHistory(minutes) {
     const now = Date.now(), step = Math.max(10, minutes * 60 / 300), rows = [];
@@ -466,7 +498,7 @@ const demo = (() => {
   async function call(path, opts = {}) {
     await new Promise(r => setTimeout(r, 120));
     const body = opts.body ? JSON.parse(opts.body) : {};
-    if (path === "/api/state") return { ...snapshot(), dust_left: Math.max(0, Math.round(((st.dustUntil || 0) - Date.now()) / 1000)),
+    if (path === "/api/state") return { ...snapshot(), dust_left: Math.max(0, Math.round(((st.dustUntil || 0) - Date.now()) / 1000)), benchmark: demoBench(),
       game: { enabled: false, preset: null, ...st.game, running: st.game?.enabled ? "Steam game 1245620" : null, active: !!st.game?.enabled } };
     if (path.startsWith("/api/history")) return demoHistory(+(new URLSearchParams(path.split("?")[1]).get("minutes") || 60));
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
@@ -479,6 +511,11 @@ const demo = (() => {
     else if (path === "/api/bands") st.bands[body.id] = body.bands.map(r => [...r].sort((a, b) => a - b));
     else if (path === "/api/listen") { const c = CH.find(c => c.id === body.id); if (body.stop) delete st.listen[body.id]; else st.listen[body.id] = { duty: Math.max(c.floor, Math.min(100, Math.round(body.duty))), until: Date.now() + 120000 }; st.rev++; }
     else if (path === "/api/dustclear") st.dustUntil = body.cancel ? 0 : Date.now() + 60000;
+    else if (path === "/api/benchmark") {  // #43 in the demo: 8 s of settling and 16 s of load stand for the real minutes
+      if (body.cancel) { demoBench(); if (st.bench) st.runs.push({ ...demoRun(st.bench), aborted: "stopped by hand" }); st.bench = null; }
+      else if (body.delete) st.runs = st.runs.filter(r => r.at !== body.delete);
+      else st.bench = { t0: Date.now(), p: { minutes: 10, fan_duty: 50, pump_duty: 80, air: null, ...body } };
+    }
     else if (path === "/api/openrgb") { const { device, ...cfg } = body; st.settings.openrgb[device] = cfg; st.orgbActive[device] = body.mode === "temperature" ? "Direct" : body.mode; }
     else if (path === "/api/lighting/sync") { st.rev++; return { ok: true, result: { devices: 3, errors: [] } }; }
     else if (path === "/api/presets") st.presets[body.name] = {};
@@ -546,6 +583,7 @@ async function poll(forceControls = false) {
     ab.style.display = al.length ? "block" : "none";
     ab.replaceChildren(...al.map(a => el("div", {}, el("b", {}, "⚠ "), degText(a.message))));
     renderDust();
+    renderBench();
     const keys = S.devices.map(d => d.key).join() + "|" + (S.failed || []).map(f => f.name + f.error).join() + "|" + (S.channels || []).map(c => c.id + c.writable).join() + "|" + (S.openrgb?.connected ? (S.openrgb.devices || []).map(d => d.id + d.modes.length).join() : "off");
     if (forceControls || S.rev !== lastRev || keys !== lastKeys) {
       if (forceControls) for (const k in edits) delete edits[k];
@@ -667,6 +705,85 @@ function renderDust() {
     el("span", { class: "desc", style: "flex:1;margin:0" }, left ? `Dust clear: every fan and pump at 100 % for ${left} s more.` : "Dust clear: every fan and pump at 100 % for 60 s, e.g. while you blow the dust out."),
     left ? el("button", { class: "btn sm", onclick: ev => apply("/api/dustclear", { cancel: true }, "Fans back to their settings", ev.target) }, "Stop")
       : el("button", { class: "btn sm", onclick: ev => apply("/api/dustclear", {}, "Every fan and pump at 100 % for 60 s", ev.target) }, "Dust clear")));
+}
+
+// Cooling benchmark (#43). Redrawn only when something it shows changes, so the form keeps its input.
+const benchDraft = { minutes: 10, fan_duty: 50, pump_duty: 80, air: "", half: false };
+let benchKey = "";
+const dT = d => d == null ? "—" : (unitF ? d * 1.8 : +d).toFixed(1);  // a difference in the chosen unit
+const signed = d => d == null ? "—" : (d > 0 ? "+" : "") + dT(d) + "°";
+const when = at => new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+function benchChart(samples) {
+  const pts = samples.filter(s => s[1] != null), W = 300, H = 70;
+  if (pts.length < 2) return el("div", { class: "hint" }, "Collecting…");
+  const vals = pts.flatMap(s => [s[1], s[2]]).filter(v => v != null), lo = Math.min(...vals) - 2, hi = Math.max(...vals) + 2;
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0] || 1;
+  const X = t => ((t - t0) / Math.max(1, t1 - t0)) * W, Y = v => H - ((v - lo) / (hi - lo)) * H;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("class", "benchsvg"); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "CPU and coolant temperature during the benchmark");
+  for (const [k, color] of [[1, "var(--cpu, #f0883e)"], [2, "var(--liquid, #3fb7d8)"]]) {
+    const p = pts.filter(s => s[k] != null).map(s => `${X(s[0]).toFixed(1)},${Y(s[k]).toFixed(1)}`).join(" ");
+    if (!p) continue;
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    line.setAttribute("points", p); line.setAttribute("fill", "none"); line.setAttribute("stroke", color); line.setAttribute("stroke-width", "2");
+    svg.append(line);
+  }
+  return svg;
+}
+function benchResult(r) {
+  if (r.aborted) return el("div", { class: "hint" }, `${when(r.at)}: stopped: ${r.aborted}.`
+    + (/^the CPU (reached|stayed)/.test(r.aborted) ? ` At fans ${r.fan_duty} %, pump ${r.pump_duty} % the cooling can't hold this load: run again with Fans % higher (up to 100), or CPU cores at Half if it's already at 100, and keep those settings for later runs.` : ""));
+  const row = (label, idle, loaded, note) => el("tr", {}, el("td", {}, label), el("td", {}, idle == null ? "—" : tC(idle) + U()), el("td", {}, loaded == null ? "—" : tC(loaded) + U()), el("td", { class: "hint" }, note || ""));
+  const c = r.compare, vs = k => c ? `${signed(c.first[k])} vs first (${when(c.first.at)})` + (c.previous.at !== c.first.at ? `, ${signed(c.previous[k])} vs previous` : "") : "";
+  return el("div", {},
+    el("div", { class: "hint" }, `${when(r.at)} · ${r.duration / 60} min of ${r.load === "built-in" ? "the built-in load" : r.load} · fans ${r.fan_duty} %, pump ${r.pump_duty} %`),
+    el("table", { class: "benchtab" },
+      el("tr", {}, el("th", {}, ""), el("th", {}, "Idle"), el("th", {}, "Loaded"), el("th", {}, "")),
+      row("CPU", r.idle.cpu, r.loaded.cpu, vs("cpu")),
+      r.loaded.coolant != null ? row("Coolant", r.idle.coolant, r.loaded.coolant, vs("coolant") || (r.coolant_63_s ? `63 % of its rise after ${Math.round(r.coolant_63_s / 60 * 10) / 10} min` : "")) : null,
+      r.loaded.air != null ? row("Air", r.idle.air, r.loaded.air, "") : null),
+    el("div", { class: "benchkeys" },
+      r.cpu_over_coolant != null ? el("div", {}, el("b", {}, `CPU over coolant ${dT(r.cpu_over_coolant)}°`), el("span", { class: "hint" }, " how well heat gets from the CPU into the coolant (paste, mount). " + vs("cpu_over_coolant"))) : null,
+      r.coolant_over_air != null ? el("div", {}, el("b", {}, `Coolant over air ${dT(r.coolant_over_air)}°`), el("span", { class: "hint" }, " how well the radiator sheds it (dust, fans). " + vs("coolant_over_air"))) : null,
+      r.coolant_over_air == null && r.cpu_over_air != null ? el("div", {}, el("b", {}, `CPU over air ${dT(r.cpu_over_air)}°`), el("span", { class: "hint" }, " " + vs("cpu_over_air"))) : null),
+    r.air_source ? null : el("div", { class: "hint" }, "Without an air sensor, a warmer room shows up as worse cooling. Choose one (a case or room sensor) to compare fairly."),
+    r.note ? el("div", { class: "hint" }, "Note: " + r.note + ".") : null);
+}
+function renderBench() {
+  const box = $("#bench"), B = S?.benchmark;
+  if (!B) return;
+  const key = JSON.stringify([B.running?.phase, B.running?.left, B.running?.elapsed, B.runs.map(r => r.at), unitF, S.access]);
+  if (key === benchKey) return;
+  benchKey = key;
+  const ro = S.access === "read", last = B.runs[B.runs.length - 1];
+  if (B.running) {
+    return box.replaceChildren(el("div", { class: "row" }, el("span", { class: "desc", style: "flex:1;margin:0" }, B.running.text),
+      ro ? null : el("button", { class: "btn sm", onclick: ev => apply("/api/benchmark", { cancel: true }, "Benchmark stopped: fans back to their settings", ev.target) }, "Stop")),
+      benchChart(B.running.samples), el("div", { class: "hint" }, "Keep the PC idle meanwhile. Fan settings, presets and schedules wait until it ends."));
+  }
+  // Room or case air only: a board's CPU, VRM, chipset or SSD sensor would read warmer than the coolant.
+  const airs = (S.sources || []).filter(s => s.kind === "other" ? !isLiquid(s.id) && !/cpu|core|package|tctl|tdie|vrm|mos|pch|soc|socket|m\.?2|nvme|ssd|gpu|edge|junction|mem|dimm/i.test(s.label)
+    : s.kind === "virtual" && s.how === "offset");
+  const num = (label, key, lo, hi) => el("label", { class: "benchf" }, label, el("input", { type: "number", min: lo, max: hi, value: benchDraft[key], oninput: ev => (benchDraft[key] = +ev.target.value) }));
+  const form = ro ? null : el("div", {},
+    el("div", { class: "row benchform" },
+      el("label", { class: "benchf" }, "Load for", el("select", { onchange: ev => (benchDraft.minutes = +ev.target.value) }, [5, 10, 15, 20, 30].map(m => el("option", { value: m, selected: m === benchDraft.minutes }, m + " min")))),
+      num("Fans %", "fan_duty", 20, 100), num("Pump %", "pump_duty", 20, 100),
+      el("label", { class: "benchf" }, "CPU cores", el("select", { onchange: ev => (benchDraft.half = ev.target.value === "half") },
+        el("option", { value: "all", selected: !benchDraft.half }, "All"), el("option", { value: "half", selected: benchDraft.half }, "Half"))),
+      el("label", { class: "benchf" }, "Air sensor", el("select", { onchange: ev => (benchDraft.air = ev.target.value) },
+        el("option", { value: "" }, "none"), airs.map(s => el("option", { value: s.id, selected: s.id === benchDraft.air }, s.label)))),
+      el("button", { class: "btn primary", onclick: ev => apply("/api/benchmark", { ...benchDraft, air: benchDraft.air || null }, "Benchmark started: settling at idle first", ev.target) }, "Start")),
+    el("div", { class: "hint" }, (B.stress_ng ? "Uses stress-ng (matrix maths). Half the CPU cores makes less heat (not half: the CPU boosts the cores left running), for a CPU the cooling can't hold at full load." : "stress-ng isn't installed, so a built-in load is used. It's fine for comparing runs with each other; install stress-ng (sudo apt install stress-ng, dnf or pacman -S stress-ng) for a load that stays the same across updates.")
+      + ` It takes about ${benchDraft.minutes + 3} minutes; stops by itself if the CPU stays at ${tC(B.cpu_limit, 0)}${U()} for 15 s (or reaches its critical temperature), a sensor or the pump stops, or a game starts. Use the same settings each time to compare.`));
+  const older = B.runs.slice(0, -1).reverse().slice(0, 8);
+  box.replaceChildren(...[form,
+    last ? el("div", { class: "benchlast" }, el("h3", {}, "Latest"), benchResult(last), last.samples ? benchChart(last.samples) : null) : null,
+    older.length ? el("details", {}, el("summary", {}, `Earlier runs (${older.length})`),
+      el("table", { class: "benchtab" }, older.map(r => el("tr", {}, el("td", {}, when(r.at)), el("td", {}, r.aborted ? "stopped" : `CPU ${tC(r.loaded.cpu)}${U()}`),
+        el("td", {}, !r.aborted && r.cpu_over_coolant != null ? `CPU over coolant ${dT(r.cpu_over_coolant)}°` : ""), el("td", {}, !r.aborted && r.coolant_over_air != null ? `coolant over air ${dT(r.coolant_over_air)}°` : ""),
+        ro ? null : el("td", {}, el("button", { class: "btn sm", "aria-label": "Forget this run", onclick: ev => apply("/api/benchmark", { delete: r.at }, "Run forgotten", ev.target) }, "×")))))) : null].filter(Boolean));  // replaceChildren(null) prints "null"
 }
 
 /* ------------------------------------------------------------------ chart */

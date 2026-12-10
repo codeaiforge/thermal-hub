@@ -247,6 +247,28 @@ SYSTEM = Obj(
         "fans": A(Obj({"chip": S(), "label": S(), "rpm": Int()})),
     }
 )
+TRIO = Obj({"cpu": null(Num()), "coolant": null(Num()), "air": null(Num())})
+SAMPLES = A(A(null(Num())))
+CMP = Obj({"at": Int(), **{k: null(Num()) for k in ("cpu", "coolant", "cpu_over_coolant", "coolant_over_air", "cpu_over_air")}})
+RUN = Obj(
+    {
+        "at": Int(),
+        "load": null(E("stress-ng matrixprod", "built-in", "stress-ng matrixprod, half the cores", "built-in, half the cores")),
+        "duration": Int(),
+        "fan_duty": Int(),
+        "pump_duty": Int(),
+        "coolant_source": null(S()),
+        "air_source": null(S()),
+        "idle": TRIO,
+        "loaded": TRIO,
+        **{k: null(Num()) for k in ("cpu_over_coolant", "coolant_over_air", "cpu_over_air", "coolant_rise", "cpu_rise")},
+        "coolant_63_s": null(Int()),
+        "note": null(S()),
+        "aborted": S(),
+        "compare": null(Obj({"first": CMP, "previous": CMP})),
+        "samples": SAMPLES,
+    }
+)
 STATE = Obj(
     {
         "ok": B,
@@ -254,6 +276,16 @@ STATE = Obj(
         "rev": Int(),
         "time": Num(),
         "dust_left": Int(),
+        "benchmark": Obj(
+            {
+                "stress_ng": B,
+                "cpu_limit": Int(),
+                "running": null(
+                    Obj({"phase": E("settle", "load"), "elapsed": Int(), "left": null(Int()), "text": S(), "samples": SAMPLES})
+                ),
+                "runs": A(RUN),
+            }
+        ),
         "game": Obj({"enabled": B, "preset": null(S()), "running": null(S()), "active": B}),
         "cpu": Obj({"temp": null(Num()), "sensor": null(S())}),
         "channels": A(CHANNEL),
@@ -332,6 +364,18 @@ REQUESTS = {
     "/api/v1/health/reset": Obj({"id": S()}, ["id"]),
     "/api/v1/virtual": Obj({"sensors": A(VIRTUAL, 0, 8)}, ["sensors"]),
     "/api/v1/dustclear": Obj({"cancel": B}),
+    "/api/v1/benchmark": Obj(
+        {
+            "minutes": Int(2, 30),
+            "fan_duty": Int(20, 100),
+            "pump_duty": Int(20, 100),
+            "air": null(S()),
+            "cpu_limit": Int(70, 105),
+            "half": B,
+            "cancel": B,
+            "delete": Int(),
+        }
+    ),
     "/api/v1/calibrate": Obj({"id": S()}, ["id"]),
     "/api/v1/bands": Obj({"id": S(), "bands": A(A(Int(), 2, 2), 0, 4)}, ["id", "bands"]),
     "/api/v1/listen": Obj({"id": S(), "duty": Int(0, 100), "stop": B}, ["id"]),

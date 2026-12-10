@@ -14,7 +14,7 @@ import threading
 import time
 import urllib.request
 
-from . import doctor, health
+from . import bench, doctor, health
 from .history import STEP as HISTORY_STEP
 from .history import History, prometheus
 from .hwmon import HwmonBackend
@@ -178,6 +178,9 @@ class Controller:
         self.calibrating = {}  # {channel id: progress text} while a calibration runs
         self.dust_until = 0.0  # monotonic end of a dust clear, 0 when none runs
         self.dust_chans = []  # the channels a dust clear set to 100 %
+        self.bench = None  # #43: the cooling benchmark running now (bench.Bench), or None
+        self.bench_proc = None  # its CPU load
+        self.bench_chans = {}  # {channel: duty} it holds
         self.last_calibration_error = None
         self.lcd_frames = {}  # device key -> frames sent, so the dashboard knows to refresh its preview
         self.lcd_shown = {}  # device key -> (page, values) last drawn, to send only on a change
@@ -239,6 +242,7 @@ class Controller:
         st.setdefault("game", {"enabled": False, "preset": None, "before": None})
         st.setdefault("calibration", {})
         st.setdefault("bands", {})
+        st.setdefault("benchmarks", [])
         st.setdefault("health", {})
         st["signal"] = {**SIGNAL, **st.get("signal", {})}
         return st
@@ -610,7 +614,12 @@ class Controller:
             cal = self.state["calibration"].get(cid)
             if ch is None or not rpm or not cal or cfg.get("mode") not in ("fixed", *SOFTWARE) or cid in self.calibrating:
                 continue
-            if self.dust_until or now - self.written_at.get(cid, now) < BAND_SETTLE or f"write:{cid}" in self.alerts:
+            if (
+                self.dust_until
+                or self.bench
+                or now - self.written_at.get(cid, now) < BAND_SETTLE
+                or f"write:{cid}" in self.alerts
+            ):
                 continue
             fixed = cfg["mode"] == "fixed"
             duty = (self.fixed_band.get(cid) or {}).get("duty", cfg["duty"]) if fixed else self.sw_last.get(cid)
@@ -666,6 +675,7 @@ class Controller:
                 return {"listening": False}
             if self.dust_until:
                 raise ApiError("a dust clear is running", 409)
+            self._no_bench()
             if self.calibrating and ch.id not in self.listening:
                 raise ApiError("a calibration is running", 409)
             try:
@@ -910,6 +920,8 @@ class Controller:
             text = f"Finding speeds by ear: {self.calibrating[ch.id]}, back to its setting in {left} s"
         elif ch.id in self.calibrating:
             text = "Calibrating: ThermalHub is stepping the fan through its speeds"
+        elif ch.id in self.bench_chans and self.bench:
+            text = f"Cooling benchmark: held at {self.bench_chans[ch.id]} % until it ends, then back to its setting"
         elif self.dust_until and ch in self.dust_chans:
             text = f"Dust clear: 100 % for {self._dust_left()} s more, then back to its setting"
         elif f"reclaim:{ch.id}" in self.alerts:
@@ -1082,6 +1094,7 @@ class Controller:
             ch = self.channels().get(body.get("id"))
             if not ch:
                 raise ApiError(f"unknown channel '{body.get('id')}'", 404)
+            self._no_bench()
             cfg = self.validate(ch, body)
             try:
                 self._apply(ch, cfg, "set by hand")
@@ -1636,6 +1649,7 @@ class Controller:
             p = self.state["presets"].get(name)
             if not p:
                 raise ApiError(f"no preset '{name}'", 404)
+            self._no_bench()
             errors = self._apply_settings(p, by)
             self.last_preset = name
             self.save()
@@ -1704,6 +1718,8 @@ class Controller:
         if what != self.game_now:
             self.game_now = what
             self.rev += 1
+        if what and self.bench:
+            self._bench_end(f"{what} started")
         g = self.state["game"]
         if what and g["enabled"] and g["before"] is None and g["preset"] in self.state["presets"]:
             g["before"] = {k: copy.deepcopy(self.state[k]) for k in STATE_KEYS}
@@ -1757,6 +1773,8 @@ class Controller:
         """Apply a preset when its time is reached or its power profile becomes active. Rules fire on
         the change only, so a restart never overrides what was set by hand."""
         now = time.localtime() if now is None else now
+        if self.bench:
+            return  # a preset now would spoil the benchmark; rules fire on the change, so it's not missed for long
         due = []
         clock = time.strftime("%H:%M", now)
         if clock != self.clock:
@@ -1810,6 +1828,15 @@ class Controller:
                 "rev": self.rev,
                 "time": time.time(),
                 "dust_left": self._dust_left(),
+                "benchmark": {
+                    "stress_ng": bool(shutil.which("stress-ng")),
+                    "cpu_limit": self._cpu_limit(),
+                    "running": self.bench.progress(time.monotonic()) if self.bench else None,
+                    "runs": [
+                        {k: v for k, v in r.items() if k != "samples" or i == len(self.state["benchmarks"]) - 1}
+                        for i, r in enumerate(self.state["benchmarks"])
+                    ],
+                },
                 "game": {
                     **{k: self.state["game"][k] for k in ("enabled", "preset")},
                     "running": self.game_now,
@@ -1855,6 +1882,155 @@ class Controller:
     CAL_SETTLE = 8  # at most this many 1 s readings per step; a step ends when the speed settles
     CAL_MAX_CPU = 85  # abort above this CPU temperature
 
+    # ------------------------------------------------------------------ cooling benchmark (#43)
+    def _no_bench(self):
+        if self.bench:
+            raise ApiError("a cooling benchmark is running: stop it first", 409)
+
+    def benchmark(self, body):
+        """{"minutes": 2-30, "fan_duty", "pump_duty", "air": source id or null, "cpu_limit", "half": bool} starts one;
+        {"cancel": true} stops it; {"delete": at} forgets a run. Fans and pump are held at the duties
+        (each at least its floor), the PC settles at idle, then a fixed CPU load runs."""
+        with self.lock:
+            if body.get("cancel"):
+                if self.bench:
+                    self._bench_end("stopped by hand")
+                return {"running": False}
+            if "delete" in body:
+                n = len(self.state["benchmarks"])
+                self.state["benchmarks"] = [r for r in self.state["benchmarks"] if r.get("at") != body["delete"]]
+                if len(self.state["benchmarks"]) == n:
+                    raise ApiError("no such run", 404)
+                self.save()
+                self.rev += 1
+                return {"runs": len(self.state["benchmarks"])}
+            self._no_bench()
+            if self.calibrating:
+                raise ApiError("a calibration or Find by ear is running", 409)
+            if self.dust_until:
+                raise ApiError("a dust clear is running", 409)
+            if self.game_now:
+                raise ApiError(f"{self.game_now} is running: the benchmark needs an idle PC", 409)
+            if self.src_values.get("cpu") is None:
+                raise ApiError("no CPU temperature: the benchmark needs one", 409)
+
+            def num(key, lo, hi, default):
+                try:
+                    v = int(round(float(body.get(key, default))))
+                except (TypeError, ValueError):
+                    raise ApiError(f"{key} must be a number") from None
+                if not lo <= v <= hi:
+                    raise ApiError(f"{key} must be {lo}-{hi}")
+                return v
+
+            minutes = num("minutes", 2, 30, 10)
+            fan, pump = num("fan_duty", 20, 100, 50), num("pump_duty", 20, 100, 80)
+            limit = num("cpu_limit", 70, 105, self._cpu_limit())
+            srcs = {s["id"] for s in self.sources()}
+            air = body.get("air") or None
+            if air is not None and air not in srcs:
+                raise ApiError(f"unknown sensor '{air}'")
+            coolant = next((s for s in sorted(srcs) if s.startswith("liquid:")), None)
+            chans = [c for c in self.channels().values() if c.writable and "fixed" in c.modes and c.kind != "gpu"]
+            if not chans:
+                raise ApiError("no fans ThermalHub can set", 409)
+            for ch in chans:
+                duty = min(int(ch.hw_max), max(self.floor(ch), pump if ch.kind == "pump" else fan))
+                try:
+                    self._fixed(ch, duty)
+                    self.bench_chans[ch.id] = duty
+                except Exception as e:
+                    log.error("%s: benchmark: %s", ch.id, e)
+            params = {
+                "duration": minutes * 60,
+                "fan_duty": fan,
+                "pump_duty": pump,
+                "coolant": coolant,
+                "air": air,
+                "cpu_limit": limit,
+                "half": bool(body.get("half")),
+            }
+            self.bench = bench.Bench(params, time.monotonic())
+            self.rev += 1
+            log.info(
+                "cooling benchmark: %d min, fans %d %%, pump %d %%, CPU limit %d °C, %d channels held",
+                minutes,
+                fan,
+                pump,
+                limit,
+                len(self.bench_chans),
+            )
+            return {"running": True}
+
+    def _cpu_limit(self):
+        """The benchmark's default stop: 5 °C under the CPU sensor's own critical temperature (100 °C on
+        most Intel, so 95), or 90 °C when it has none."""
+        crit = read_text(re.sub(r"_input$", "_crit", self.cpu_path)) if self.cpu_path else None
+        try:
+            return max(70, min(105, round(int(crit) / 1000) - 5))
+        except (TypeError, ValueError):
+            return 90
+
+    def _bench_tick(self, now=None):
+        now = time.monotonic() if now is None else now
+        b = self.bench
+        if b.phase == "load" and self.bench_proc and self.bench_proc.poll() is not None:
+            return self._bench_end(f"the CPU load stopped by itself (code {self.bench_proc.returncode})")
+        for cid in self.bench_chans:
+            ch = self.channels().get(cid)
+            if ch and ch.kind == "pump" and ch.read().get("rpm") == 0:
+                return self._bench_end(f"{ch.label} stopped")
+        stall = next((a for a in self.alerts.values() if a["kind"] == "stall"), None)
+        if stall:
+            return self._bench_end(stall["message"])
+        if b.elapsed(now) > bench.SETTLE_MAX + b.p["duration"] + 120:
+            return self._bench_end("it took too long")
+        busy = (self.sysmon.data or {}).get("cpu_total")
+        r = b.tick(now, self.src_values.get("cpu"), self.src_values.get(b.p["coolant"]) if b.p["coolant"] else None,
+                   self.src_values.get(b.p["air"]) if b.p["air"] else None, busy)  # fmt: skip
+        if r == "load":
+            try:
+                self.bench_proc, b.load_name = bench.start_load(b.p["duration"] + 30, b.p["half"])
+            except OSError as e:
+                return self._bench_end(f"the CPU load could not start: {e}")
+            log.info("cooling benchmark: idle %s; load %s for %d s", b.idle, b.load_name, b.p["duration"])
+            self.rev += 1
+        elif r == "done":
+            self._bench_end()
+        elif r:
+            self._bench_end(r[1])
+
+    def _bench_end(self, abort=None, restore=True):
+        """Stop the load, put each held channel back to its setting, keep the run (an aborted one too,
+        marked, so it's never compared with)."""
+        b, self.bench = self.bench, None
+        bench.stop_load(self.bench_proc)
+        self.bench_proc = None
+        held, self.bench_chans = self.bench_chans, {}
+        if restore:
+            for cid in held:
+                ch = self.channels().get(cid)
+                if not ch:
+                    continue
+                cfg = self.state["channels"].get(ch.id) or self._default_for(ch) or {"mode": "auto"}
+                try:
+                    self._apply(ch, self.validate(ch, cfg, strict=False), "back after the cooling benchmark")
+                except Exception as e:
+                    log.error("%s: after the benchmark: %s", ch.id, e)
+        run = b.result(time.time())
+        if abort or b.phase != "done":
+            run["aborted"] = abort or "it ended early"
+            log.warning("cooling benchmark stopped: %s", run["aborted"])
+        else:
+            run["compare"] = bench.compare(run, self.state["benchmarks"])
+            log.info("cooling benchmark done: loaded %s, CPU over coolant %s", run["loaded"], run["cpu_over_coolant"])
+        self.state["benchmarks"] = (self.state["benchmarks"] + [run])[-bench.RUNS_KEPT :]
+        self.rev += 1
+        try:
+            self.save()
+        except Exception as e:
+            log.error("could not save the benchmark: %s", e)
+
     def dust_clear(self, body):
         """#42: every fan and pump at 100 % for DUST_SECONDS (blowing out dust, or after cleaning),
         then each back to its setting. {"cancel": true} ends it early."""
@@ -1864,6 +2040,7 @@ class Controller:
                 return {"dust_left": 0}
             if self.calibrating:
                 raise ApiError("a calibration is running", 409)
+            self._no_bench()
             if not self.dust_until:
                 self.dust_chans = [c for c in self.channels().values() if c.writable and "fixed" in c.modes]
                 for ch in self.dust_chans:
@@ -1913,6 +2090,7 @@ class Controller:
                 raise ApiError("a calibration is already running", 409)
             if self.dust_until:
                 raise ApiError("a dust clear is running", 409)
+            self._no_bench()
             cpu = self.src_values.get("cpu")
             if cpu is not None and cpu > self.CAL_MAX_CPU - 10:  # it would abort part-way
                 raise ApiError(f"the CPU is at {cpu:.0f} °C; calibrate when the PC is idle", 409)
@@ -2235,6 +2413,8 @@ class Controller:
                 self._refresh_sources()
                 if self.dust_until and time.monotonic() >= self.dust_until:
                     self._dust_end()
+                if self.bench:
+                    self._bench_tick()
                 for cid, until in list(self.listening.items()):
                     if time.monotonic() >= until:
                         if cid in self.channels():
@@ -2246,6 +2426,8 @@ class Controller:
                     cfg = self.state["channels"].get(ch.id)
                     if self.dust_until and ch in self.dust_chans:
                         continue  # held at 100 % until the dust clear ends
+                    if ch.id in self.bench_chans:
+                        continue  # held at the benchmark's duty
                     if cfg and cfg.get("mode") in SOFTWARE and ch.id not in self.calibrating:
                         self._drive(ch, cfg)
                 self._feed_watchdog()
@@ -2646,6 +2828,8 @@ class Controller:
     def release(self, clean=False):
         """Leave every channel safe without this process. Used on stop and by --release."""
         with self.lock:
+            if self.bench:
+                self._bench_end("ThermalHub stopped", restore=False)  # the channels are handed back just below
             self.state["clean_stop"] = clean
             for ch in self.channels().values():
                 self._release_channel(ch)
