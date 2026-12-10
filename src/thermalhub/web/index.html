@@ -451,13 +451,15 @@ const demo = (() => {
   async function call(path, opts = {}) {
     await new Promise(r => setTimeout(r, 120));
     const body = opts.body ? JSON.parse(opts.body) : {};
-    if (path === "/api/state") return { ...snapshot(), dust_left: Math.max(0, Math.round(((st.dustUntil || 0) - Date.now()) / 1000)) };
+    if (path === "/api/state") return { ...snapshot(), dust_left: Math.max(0, Math.round(((st.dustUntil || 0) - Date.now()) / 1000)),
+      game: { enabled: false, preset: null, ...st.game, running: st.game?.enabled ? "Steam game 1245620" : null, active: !!st.game?.enabled } };
     if (path.startsWith("/api/history")) return demoHistory(+(new URLSearchParams(path.split("?")[1]).get("minutes") || 60));
     if (path === "/api/channel") { const { id, ...cfg } = body; st.settings.channels[id] = cfg; }
     else if (path === "/api/color") { const { device, channel, ...cfg } = body; const c = (st.settings.color[device] ||= {}); if (channel === "sync") for (const k in c) delete c[k]; c[channel] = cfg; }
     else if (path === "/api/lcd") { const l = (st.settings.lcd[body.device] ||= {}); if (body.action === "image") l.screen = "image"; else if (body.action === "sensors") Object.assign(l, { screen: "sensors", sensors: body.value }); else l[body.action] = body.value; }
     else if (path === "/api/signal") { if (!body.test) Object.assign(st.signal, body); }
     else if (path === "/api/virtual") { st.virtual = body.sensors.map((v, i) => ({ ...v, id: v.id || `virt:${i + 1}${Date.now() % 1000}` })); st.rev++; return { ok: true, result: st.virtual }; }
+    else if (path === "/api/game") st.game = { ...st.game, ...body };
     else if (path === "/api/dustclear") st.dustUntil = body.cancel ? 0 : Date.now() + 60000;
     else if (path === "/api/openrgb") { const { device, ...cfg } = body; st.settings.openrgb[device] = cfg; st.orgbActive[device] = body.mode === "temperature" ? "Direct" : body.mode; }
     else if (path === "/api/lighting/sync") { st.rev++; return { ok: true, result: { devices: 3, errors: [] } }; }
@@ -612,8 +614,16 @@ function renderSchedule() {
     ? el("input", { type: "time", value: schedDraft.at, style: "flex:none", oninput: ev => (schedDraft.at = ev.target.value) })
     : el("select", { style: "flex:none", onchange: ev => (schedDraft.profile = ev.target.value) },
         Object.entries(PROFILE_LABEL).map(([k, t]) => el("option", { value: k, selected: k === schedDraft.profile }, t)));
+  const g = S.game || {};
+  const setGame = async b => { try { await api("/api/game", "POST", b); await poll(true); } catch (e) { toast(e.message, true); } };
   box.replaceChildren(
     el("h3", { class: "subh" }, "Automatically"),
+    el("div", { class: "row" }, el("label", { class: "tick", style: "flex:none" }, el("input", { type: "checkbox", checked: !!g.enabled,
+        onchange: ev => setGame({ enabled: ev.target.checked, preset: g.preset || S.presets[0] }) }), "While a game runs, apply"),
+      el("select", { style: "min-width:9em", onchange: ev => setGame({ preset: ev.target.value }) }, S.presets.map(n => el("option", { value: n, selected: n === (g.preset || S.presets[0]) }, n)))),
+    el("p", { class: "hint" }, g.active ? `${g.running || "A game"} is running: “${g.preset}” is on. The settings from before come back when it ends.`
+      : g.running ? `${g.running} is running.` : "Steam games are found by themselves; for others, see GameMode in the README.",
+      g.active ? " Schedules wait meanwhile." : ""),
     el("p", { class: "desc" }, "Apply a preset at a time of day, or when the power profile changes",
       S.power_profile ? ` (now: ${PROFILE_LABEL[S.power_profile] || S.power_profile}).` : " (power profiles need power-profiles-daemon)."),
     ...rules.map((r, i) => el("div", { class: "preset" },

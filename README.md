@@ -177,7 +177,8 @@ Options: `--nvidia-control`, `--no-nvidia-control`, `--acpi-lax`, `--no-openrgb`
 2. On a phone, use *Add to Home Screen*.
 3. Open **Settings** (gear icon) and check that every item in the **Setup** list is green.
 4. Pick a mode per fan, press **Apply**, and save combinations as **Presets**. Under
-   **Automatically**, presets can switch at a time of day or with the power profile.
+   **Automatically**, presets can switch at a time of day, with the power profile, or while a
+   game runs.
 
 **Away from home / install as an app on every device:** use
 [Tailscale](https://tailscale.com) and run `sudo tailscale serve --bg 8420` on the PC. You get
@@ -192,6 +193,23 @@ setup and in **Settings → Setup**.
 **If a link leaks:** the `#token=…` part never reaches a server, but it does stay in browser
 history, and a photo of the QR code is the token. **Settings → Access → New token** makes the
 old one stop working everywhere; every device then needs the new link.
+
+**Game mode:** under **Automatically**, tick *While a game runs, apply* and pick a preset (save
+one first, for example with every fan on a steeper curve and the lighting you want while
+playing). When a game starts, ThermalHub applies it; when the last game ends, the settings from
+before come back, and schedules wait in between. Steam games are found by themselves (each runs
+under Steam's `reaper` wrapper). For games outside Steam, let
+[GameMode](https://github.com/FeralInteractive/gamemode) tell ThermalHub: launch them with
+`gamemoderun` and add this to `~/.config/gamemode.ini`, with your token and `https` if the
+dashboard uses it:
+
+```ini
+[custom]
+start=curl -sk -X POST -H "Authorization: Bearer YOUR_TOKEN" -d '{"running":true}' http://localhost:8420/api/game/hook
+end=curl -sk -X POST -H "Authorization: Bearer YOUR_TOKEN" -d '{"running":false}' http://localhost:8420/api/game/hook
+```
+
+The token is the password to your fans, so keep that file private (`chmod 600`).
 
 **Read-only link:** **Settings → Access → Create read-only link** gives a second token that can
 view everything and change nothing, for wall displays, Home Assistant or Prometheus.

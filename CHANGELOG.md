@@ -8,6 +8,12 @@ All notable changes to ThermalHub are documented here. The format follows
 
 ### Added
 
+- **Game mode**: apply a preset while a game runs, and put the settings from before back when
+  the last game ends (kept in the state file, so a restart mid-game still does). Steam games
+  are found by themselves from Steam's `reaper` wrapper; other games through a GameMode
+  `[custom]` hook (`POST /api/game/hook`, README). Presets include lighting, so a game can get
+  its own colours too. Schedules wait while a game runs (#36)
+
 - **Target** mode: hold the coolant at a temperature (for example 34 °C) with as little fan as
   it takes, set as **gentle**, **normal** or **firm** instead of control gains. Coolant only, or
   a virtual sensor made from it: the CPU changes too fast for it. A PI controller within the

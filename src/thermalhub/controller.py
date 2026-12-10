@@ -32,6 +32,23 @@ def load_overrides_keys(path):
     return list(load_overrides(path).keys())
 
 
+def steam_games():
+    """AppIds of running Steam games (#36): every one runs under Steam's wrapper, whose command line
+    is `.../reaper SteamLaunch AppId=<n> -- ...`. Community-documented, not a Valve contract."""
+    import glob as _g
+
+    ids = set()
+    for p in _g.glob("/proc/[0-9]*/cmdline"):
+        try:
+            with open(p, "rb") as f:
+                args = f.read(4096).split(b"\0")
+        except OSError:
+            continue
+        if args[0].endswith(b"reaper") and b"SteamLaunch" in args:
+            ids.update(a[6:].decode(errors="replace") for a in args if a.startswith(b"AppId="))
+    return ids
+
+
 def glob_proc_comms():
     import glob as _g
 
@@ -137,6 +154,9 @@ class Controller:
         self.health_saved = time.monotonic()
         self.clock = None  # last "HH:MM" seen by the scheduler
         self.last_preset = None
+        self.game_hook = False  # GameMode says a game runs (its [custom] start/end hook)
+        self.game_now = None  # what game mode sees now: "Steam game 1245620", "a GameMode game" or None
+        self.game_checked = float("-inf")
         self.calibrating = {}  # {channel id: progress text} while a calibration runs
         self.dust_until = 0.0  # monotonic end of a dust clear, 0 when none runs
         self.dust_chans = []  # the channels a dust clear set to 100 %
@@ -181,6 +201,7 @@ class Controller:
             st.setdefault(k, {})
         st.setdefault("schedule", [])
         st.setdefault("virtual", [])
+        st.setdefault("game", {"enabled": False, "preset": None, "before": None})
         st.setdefault("calibration", {})
         st.setdefault("health", {})
         st["signal"] = {**SIGNAL, **st.get("signal", {})}
@@ -1282,6 +1303,14 @@ class Controller:
             p = self.state["presets"].get(name)
             if not p:
                 raise ApiError(f"no preset '{name}'", 404)
+            errors = self._apply_settings(p, by)
+            self.last_preset = name
+            self.save()
+        return {"applied": name, "errors": errors}
+
+    def _apply_settings(self, p, by):
+        """Make p ({STATE_KEYS: …}, a preset or what game mode saved) the settings, and apply them."""
+        with self.lock:
             for k in STATE_KEYS:
                 self.state[k] = copy.deepcopy(p.get(k, {}))
             errors = []
@@ -1300,9 +1329,59 @@ class Controller:
             for dev in self.lc.devices.values():
                 if dev.lcd:
                     errors += [f"{dev.name} screen: {e}" for e in self._restore_lcd(dev)]
-            self.last_preset = name
+            return errors
+
+    # ------------------------------------------------------------------ game mode (#36)
+    def set_game(self, body):
+        """{"enabled": bool, "preset": name}: apply the preset while a game runs, then put back the
+        settings from before it."""
+        with self.lock:
+            g = self.state["game"]
+            if "preset" in body:
+                if body["preset"] not in self.state["presets"]:
+                    raise ApiError(f"no preset '{body['preset']}'")
+                g["preset"] = body["preset"]
+            if "enabled" in body:
+                if body["enabled"] and g["preset"] not in self.state["presets"]:
+                    raise ApiError("choose the preset for games first")
+                g["enabled"] = bool(body["enabled"])
             self.save()
-        return {"applied": name, "errors": errors}
+            self.rev += 1
+            return {k: g[k] for k in ("enabled", "preset")}
+
+    def game_hook_call(self, body):
+        """GameMode's [custom] start=/end= scripts: {"running": true|false}."""
+        if not isinstance(body.get("running"), bool):
+            raise ApiError('send {"running": true} or {"running": false}')
+        with self.lock:
+            self.game_hook = body["running"]
+            self.game_checked = float("-inf")  # act on the next pass
+        return {"running": self.game_hook}
+
+    def _check_game(self, now=None):
+        """Every 5 s: a game started → save the settings and apply the game preset; the last one
+        ended → put the saved settings back. Kept in the state file, so a restart mid-game still
+        puts them back."""
+        now = time.monotonic() if now is None else now
+        if now - self.game_checked < 5:
+            return
+        self.game_checked = now
+        steam = sorted(steam_games())
+        what = f"Steam game {steam[0]}" if steam else "a GameMode game" if self.game_hook else None
+        if what != self.game_now:
+            self.game_now = what
+            self.rev += 1
+        g = self.state["game"]
+        if what and g["enabled"] and g["before"] is None and g["preset"] in self.state["presets"]:
+            g["before"] = {k: copy.deepcopy(self.state[k]) for k in STATE_KEYS}
+            errors = self._apply_settings(self.state["presets"][g["preset"]], f"game mode, while {what} runs")
+            log.info("game mode: %s started, preset '%s'%s", what, g["preset"], f" with errors: {errors}" if errors else "")
+            self.save()
+        elif not what and g["before"] is not None:
+            before, g["before"] = g["before"], None
+            errors = self._apply_settings(before, "game mode: the game ended, settings from before it")
+            log.info("game mode: game ended, settings put back%s", f" with errors: {errors}" if errors else "")
+            self.save()
 
     # ------------------------------------------------------------------ automatic presets
     PROFILES = ("power-saver", "balanced", "performance")
@@ -1358,6 +1437,8 @@ class Controller:
                 if self.power_profile is not None:
                     due += [(r["preset"], f"on {prof}") for r in self.state["schedule"] if r.get("profile") == prof]
                 self.power_profile = prof
+        if self.state["game"]["before"] is not None:
+            return  # a game runs: game mode owns the settings until it ends
         for name, when in dict.fromkeys(due):
             try:
                 errors = self.apply_preset({"name": name}, f"preset “{name}”, scheduled {when}")["errors"]
@@ -1394,6 +1475,11 @@ class Controller:
                 "rev": self.rev,
                 "time": time.time(),
                 "dust_left": self._dust_left(),
+                "game": {
+                    **{k: self.state["game"][k] for k in ("enabled", "preset")},
+                    "running": self.game_now,
+                    "active": self.state["game"]["before"] is not None,
+                },
                 "cpu": {"temp": jsonable(self.src_values.get("cpu")), "sensor": self.cpu_label},
                 "channels": chans,
                 "sources": self.sources(),
@@ -1823,6 +1909,7 @@ class Controller:
                 self._check_stalls()
                 self._check_health()
                 self._record()
+                self._check_game()
                 self._run_schedule()
                 self._run_lighting()
                 for dev in self.lc.devices.values():

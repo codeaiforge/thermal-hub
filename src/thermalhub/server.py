@@ -186,6 +186,8 @@ def make_handler(ctl, cfg):
                         "/api/calibrate": ctl.calibrate,
                         "/api/dustclear": ctl.dust_clear,
                         "/api/virtual": ctl.set_virtual,
+                        "/api/game": ctl.set_game,
+                        "/api/game/hook": ctl.game_hook_call,
                         "/api/health/reset": ctl.reset_health,
                         "/api/settings": ctl.update_settings,
                         "/api/settings/reset": ctl.reset_settings,

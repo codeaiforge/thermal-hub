@@ -652,3 +652,64 @@ def test_alert_limit_on_a_difference_sensor(make_controller, hwmon):
         ctl.set_signal({"temp": {"source": "cpu", "above": 15}})
     ctl.signal = ctl._signal_reason()
     assert ctl.signal == "CPU over case is over +15 °C"  # 52 - 33 = 19: signed, as a difference
+
+
+def test_game_mode(make_controller, hwmon, monkeypatch):
+    """#36: a game starts → the game preset; the last one ends → the settings from before it."""
+    import thermalhub.controller as c
+    from conftest import read
+
+    fan = "hw:nct6798.hwmon1:pwm1"
+    games = set()
+    monkeypatch.setattr(c, "steam_games", lambda: games)
+    ctl = make_controller(with_lc=False)
+    ctl.set_channel({"id": fan, "mode": "fixed", "duty": 100})
+    ctl.save_preset({"name": "Gaming"})
+    ctl.set_channel({"id": fan, "mode": "fixed", "duty": 40})  # what runs before the game
+    ctl.set_game({"preset": "Gaming", "enabled": True})
+    pwm = f"{hwmon['nct']}/pwm1"
+
+    ctl._check_game(now=0)
+    assert read(pwm) == "102" and ctl.snapshot()["game"]["running"] is None
+    games.add("1245620")  # Elden Ring starts
+    ctl._check_game(now=5)
+    snap = ctl.snapshot()
+    assert read(pwm) == "255" and snap["game"]["running"] == "Steam game 1245620" and snap["game"]["active"]
+    assert "game mode" in next(ch for ch in snap["channels"] if ch["id"] == fan)["why"]["text"]
+    ctl.state["schedule"] = [{"at": "12:00", "preset": "Gaming"}]
+    ctl.clock = "11:59"
+    ctl.set_channel({"id": fan, "mode": "fixed", "duty": 60})
+    ctl._run_schedule(c.time.strptime("12:00", "%H:%M"))  # paused while a game runs
+    assert read(pwm) == "153"
+    games.clear()
+    ctl._check_game(now=10)
+    assert read(pwm) == "102" and not ctl.snapshot()["game"]["active"]  # Fixed 40 again
+
+    # GameMode's hook, and a restart while the game runs
+    ctl.game_hook_call({"running": True})
+    ctl._check_game(now=15)
+    assert read(pwm) == "255" and ctl.state["game"]["before"]
+    ctl.save()
+    again = make_controller(with_lc=False)  # the service restarts mid-game
+    assert again.state["game"]["before"]
+    again._check_game(now=0)  # no game seen by the new process → back to before
+    assert read(pwm) == "102"
+
+    with pytest.raises(ApiError):
+        ctl.set_game({"preset": "nope"})
+    with pytest.raises(ApiError):
+        ctl.game_hook_call({"running": "yes"})
+
+
+def test_steam_games_reads_the_reaper_wrapper(tmp_path, monkeypatch):
+    import glob
+
+    import thermalhub.controller as c
+
+    for pid, args in ((10, [b"/home/u/.steam/root/ubuntu12_32/reaper", b"SteamLaunch", b"AppId=1245620", b"--", b"game"]),
+                      (11, [b"/usr/bin/bash", b"-c", b"AppId=99"]), (12, [b"reaper"])):  # fmt: skip
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "cmdline").write_bytes(b"\0".join(args) + b"\0")
+    real = glob.glob
+    monkeypatch.setattr(glob, "glob", lambda p: real(str(tmp_path / "*" / "cmdline")) if p.startswith("/proc") else real(p))
+    assert c.steam_games() == {"1245620"}
